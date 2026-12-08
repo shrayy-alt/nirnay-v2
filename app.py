@@ -116,7 +116,7 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
         fig.update_layout(
             title="Evidence Graph (No graph nodes recorded for this trace)",
             height=320,
-            margin=dict(l=20, r=20, t=40, b=20),
+            margin=dict(l=20, r=20, t=55, b=20),
         )
         return fig
 
@@ -194,7 +194,7 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
         showlegend=True,
         hovermode="closest",
         height=460,
-        margin=dict(l=16, r=16, t=44, b=16),
+        margin=dict(l=20, r=20, t=55, b=20),
         xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
         yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
         plot_bgcolor="#F8FAFC",
@@ -280,6 +280,7 @@ def _render_decide_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> None
         if st.button("Run Decision", type="primary"):
             trace = pipeline.run_decision(selected_case_id)
             st.session_state["active_trace_id"] = trace["trace_id"]
+            st.session_state["audit_trace_select"] = trace["trace_id"]
     else:
         with st.form("custom_applicant_form"):
             col1, col2, col3 = st.columns(3)
@@ -396,6 +397,7 @@ def _render_decide_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> None
                 )
                 trace = pipeline.run_decision(case_id)
                 st.session_state["active_trace_id"] = trace["trace_id"]
+                st.session_state["audit_trace_select"] = trace["trace_id"]
 
     active_trace_id = st.session_state.get("active_trace_id")
     trace = repo.get_decision_trace(active_trace_id) if active_trace_id else None
@@ -711,7 +713,7 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
             xaxis=dict(range=[0, 1]),
             yaxis=dict(range=[0, 1]),
             height=380,
-            margin=dict(l=20, r=20, t=44, b=20),
+            margin=dict(l=20, r=20, t=55, b=20),
         )
         st.plotly_chart(cal_fig, use_container_width=True)
 
@@ -735,9 +737,36 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
             yaxis_title="Beta Reliability",
             yaxis=dict(range=[0, 1.05]),
             height=380,
-            margin=dict(l=20, r=20, t=44, b=20),
+            margin=dict(l=20, r=20, t=55, b=20),
         )
         st.plotly_chart(rel_fig, use_container_width=True)
+
+    ordered = sorted(resolved, key=lambda t: str(t.get("timestamp") or ""))
+    brier_fig = go.Figure()
+    if ordered:
+        sample_indices = list(range(10, len(ordered) + 1, 10))
+        if len(ordered) not in sample_indices:
+            sample_indices.append(len(ordered))
+        brier_x = sample_indices
+        brier_y = [compute_brier_score(ordered[:idx]) for idx in sample_indices]
+        brier_fig.add_trace(
+            go.Scatter(
+                x=brier_x,
+                y=brier_y,
+                mode="lines+markers",
+                name="Cumulative Brier Score",
+                line=dict(color=ACCENT_BLUE, width=2.5),
+                marker=dict(size=7),
+            )
+        )
+    brier_fig.update_layout(
+        title="Brier Score Trend (Cumulative)",
+        xaxis_title="Resolved Decisions (Chronological)",
+        yaxis_title="Cumulative Brier Score",
+        height=340,
+        margin=dict(l=20, r=20, t=55, b=20),
+    )
+    st.plotly_chart(brier_fig, use_container_width=True)
 
     st.markdown("#### Calibration Bins")
     if bins:
