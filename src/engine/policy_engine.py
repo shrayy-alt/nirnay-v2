@@ -6,8 +6,31 @@ import json
 from typing import Any
 
 
+def _first_float(content: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    """Return the first non-None numeric value for any key in keys."""
+    for key in keys:
+        val = content.get(key)
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _update_conservative(
+    current: float | None, candidate: float | None, *, choose_min: bool
+) -> float | None:
+    if candidate is None:
+        return current
+    if current is None:
+        return candidate
+    return min(current, candidate) if choose_min else max(current, candidate)
+
+
 def _extract_metrics(evidence: list[dict[str, Any]]) -> dict[str, Any]:
-    """Extract normalized policy metrics and supporting evidence IDs."""
+    """Extract conservatively aggregated policy metrics and supporting evidence IDs."""
     metrics: dict[str, Any] = {
         "fraud_hit": False,
         "credit_score": None,
@@ -17,7 +40,7 @@ def _extract_metrics(evidence: list[dict[str, Any]]) -> dict[str, Any]:
         "evidence_ids": {},
     }
 
-    stated_income: float | None = None
+    stated_incomes: list[float] = []
     verified_incomes: list[float] = []
 
     for idx, item in enumerate(evidence, start=1):
@@ -26,55 +49,56 @@ def _extract_metrics(evidence: list[dict[str, Any]]) -> dict[str, Any]:
         content = item.get("content") or {}
 
         if ev_type in ("fraud_check", "fraud_watchlist"):
-            flagged = bool(
-                content.get("flagged")
-                or content.get("hit")
-                or float(content.get("watchlist_hits") or 0) > 0
-            )
+            hits = _first_float(content, ("watchlist_hits",)) or 0.0
+            flagged = bool(content.get("flagged") or content.get("hit") or hits > 0)
             metrics["fraud_hit"] = metrics["fraud_hit"] or flagged
             metrics["evidence_ids"].setdefault("fraud_flag", []).append(ev_id)
 
         elif ev_type in ("credit_score", "credit_bureau"):
-            score = content.get("score", content.get("credit_score"))
-            if score is not None:
-                metrics["credit_score"] = float(score)
-            dti = content.get("dti", content.get("debt_to_income"))
-            if dti is not None:
-                metrics["dti"] = float(dti)
+            score = _first_float(content, ("score", "credit_score"))
+            dti = _first_float(content, ("dti", "debt_to_income"))
+            metrics["credit_score"] = _update_conservative(
+                metrics["credit_score"], score, choose_min=True
+            )
+            metrics["dti"] = _update_conservative(
+                metrics["dti"], dti, choose_min=False
+            )
             metrics["evidence_ids"].setdefault("credit", []).append(ev_id)
 
         elif ev_type in ("employment_status", "employment_registry"):
-            months = content.get("tenure_months", content.get("employment_months"))
-            if months is not None:
-                metrics["employment_months"] = float(months)
+            months = _first_float(content, ("tenure_months", "employment_months"))
+            metrics["employment_months"] = _update_conservative(
+                metrics["employment_months"], months, choose_min=True
+            )
             metrics["evidence_ids"].setdefault("employment", []).append(ev_id)
 
         elif ev_type in ("stated_income", "applicant_stated"):
-            val = content.get("annual_income", content.get("stated_annual_income"))
+            val = _first_float(content, ("annual_income", "stated_annual_income"))
             if val is not None:
-                stated_income = float(val)
+                stated_incomes.append(val)
             metrics["evidence_ids"].setdefault("income", []).append(ev_id)
 
         elif ev_type in ("bank_inflows", "bank_statements"):
-            val = content.get("annual_inflow", content.get("verified_annual_income"))
+            val = _first_float(content, ("annual_inflow", "verified_annual_income"))
             if val is not None:
-                verified_incomes.append(float(val))
+                verified_incomes.append(val)
             metrics["evidence_ids"].setdefault("income", []).append(ev_id)
 
         elif ev_type == "income_proof":
-            val = content.get(
-                "itr_verified_income",
-                content.get("annual_income", content.get("verified_annual_income")),
+            val = _first_float(
+                content,
+                ("itr_verified_income", "annual_income", "verified_annual_income"),
             )
             if val is not None:
-                verified_incomes.append(float(val))
+                verified_incomes.append(val)
             metrics["evidence_ids"].setdefault("income", []).append(ev_id)
 
-    if stated_income is not None and verified_incomes:
+    if stated_incomes and verified_incomes:
         diffs = []
-        for verified in verified_incomes:
-            denom = max(abs(stated_income), abs(verified))
-            diffs.append(abs(stated_income - verified) / denom if denom > 0 else 0.0)
+        for stated in stated_incomes:
+            for verified in verified_incomes:
+                denom = max(abs(stated), abs(verified))
+                diffs.append(abs(stated - verified) / denom if denom > 0 else 0.0)
         metrics["income_ratio_diff"] = max(diffs)
 
     return metrics
@@ -98,8 +122,14 @@ def _evaluate_single_policy(
     name = str(policy.get("name") or pol_id)
     rule_type = str(policy.get("rule_type") or "")
     threshold = _parse_threshold(policy)
-    action = str(policy.get("action") or "REJECT")
-    is_soft = action == "SOFT_PENALTY" or rule_type in ("credit_warn", "min_tenure")
+
+    explicit_action = policy.get("action")
+    if explicit_action is not None:
+        action = str(explicit_action)
+        is_soft = action == "SOFT_PENALTY"
+    else:
+        is_soft = rule_type in ("credit_warn", "min_tenure")
+        action = "SOFT_PENALTY" if is_soft else "REJECT"
     kind = "soft" if is_soft else "hard"
 
     passed = True
@@ -166,7 +196,8 @@ def _evaluate_single_policy(
 
     if not passed:
         if is_soft:
-            soft_penalty = float(threshold.get("penalty", 0.10 if rule_type == "credit_warn" else 0.08))
+            default_pen = 0.10 if rule_type == "credit_warn" else 0.08
+            soft_penalty = float(threshold.get("penalty", default_pen))
             action_taken = f"SOFT_PENALTY:{soft_penalty:.2f}"
         else:
             action_taken = action

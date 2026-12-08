@@ -29,6 +29,25 @@ def test_detect_conflicts_flags_income_mismatch() -> None:
     assert conflict["field"] == "annual_income"
 
 
+def test_detect_conflicts_flags_medium_income_mismatch() -> None:
+    evidence = [
+        {
+            "id": "EV-1",
+            "source_type": "applicant_stated",
+            "content": {"stated_annual_income": 1000000},
+        },
+        {
+            "id": "EV-2",
+            "source_type": "bank_statements",
+            "content": {"verified_annual_income": 750000},
+        },
+    ]
+    conflicts = detect_conflicts(evidence)
+    assert len(conflicts) == 1
+    assert conflicts[0]["severity"] == "medium"
+    assert conflicts[0]["penalty"] == 0.15
+
+
 def test_detect_conflicts_zero_income_guard() -> None:
     zero_evidence = [
         {
@@ -59,6 +78,51 @@ def test_detect_conflicts_zero_income_guard() -> None:
     conflicts = detect_conflicts(mismatch_evidence)
     assert len(conflicts) == 1
     assert conflicts[0]["severity"] == "high"
+
+
+def test_detect_conflicts_kyc_mismatch_only_cites_claiming_stated() -> None:
+    evidence = [
+        {
+            "evidence_id": "EV-STATED-NO-KYC",
+            "evidence_type": "stated_income",
+            "content": {"annual_income": 1000000},
+        },
+        {
+            "evidence_id": "EV-STATED-KYC",
+            "evidence_type": "applicant_stated",
+            "content": {"kyc_verified": True},
+        },
+        {
+            "evidence_id": "EV-KYC",
+            "evidence_type": "kyc",
+            "content": {"status": "mismatch"},
+        },
+    ]
+    conflicts = detect_conflicts(evidence)
+    assert len(conflicts) == 1
+    assert conflicts[0]["field"] == "kyc_status"
+    assert conflicts[0]["severity"] == "high"
+    assert set(conflicts[0]["evidence_ids"]) == {"EV-STATED-KYC", "EV-KYC"}
+
+
+def test_detect_conflicts_default_contradiction() -> None:
+    evidence = [
+        {
+            "id": "EV-STATED",
+            "source_type": "applicant_stated",
+            "content": {"declared_defaults": 0},
+        },
+        {
+            "id": "EV-BUREAU",
+            "source_type": "credit_bureau",
+            "content": {"credit_score": 680, "recent_defaults": 2},
+        },
+    ]
+    conflicts = detect_conflicts(evidence)
+    assert len(conflicts) == 1
+    assert conflicts[0]["field"] == "defaults"
+    assert conflicts[0]["severity"] == "high"
+    assert set(conflicts[0]["evidence_ids"]) == {"EV-STATED", "EV-BUREAU"}
 
 
 def test_detect_missing_info_flags_absent_income_proof() -> None:
@@ -104,6 +168,36 @@ def test_policy_engine_hard_block_overrides_approve() -> None:
     )
 
 
+def test_policy_engine_min_credit_score_and_max_dti_hard_blocks() -> None:
+    low_score_ev = [
+        {
+            "evidence_id": "EV-1",
+            "evidence_type": "credit_score",
+            "content": {"score": None, "credit_score": 540, "dti": 0.25},
+        }
+    ]
+    low_score_res = evaluate_policies(low_score_ev, policies=[], proposed_decision="APPROVE")
+    assert low_score_res["hard_override"] == "REJECT"
+    assert any(
+        c["policy_id"] == "POL-CREDIT-FLOOR" and not c["passed"]
+        for c in low_score_res["checks"]
+    )
+
+    high_dti_ev = [
+        {
+            "evidence_id": "EV-2",
+            "evidence_type": "credit_score",
+            "content": {"score": 740, "dti": 0.62},
+        }
+    ]
+    high_dti_res = evaluate_policies(high_dti_ev, policies=[], proposed_decision="APPROVE")
+    assert high_dti_res["hard_override"] == "REJECT"
+    assert any(
+        c["policy_id"] == "POL-MAX-DTI" and not c["passed"]
+        for c in high_dti_res["checks"]
+    )
+
+
 def test_policy_engine_soft_rule_adds_penalty_without_override() -> None:
     evidence = [
         {
@@ -129,6 +223,57 @@ def test_policy_engine_soft_rule_adds_penalty_without_override() -> None:
         c["policy_id"] == "POL-CREDIT-WARN" and not c["passed"]
         for c in result["checks"]
     )
+
+
+def test_policy_engine_min_tenure_soft_penalty() -> None:
+    evidence = [
+        {
+            "evidence_id": "EV-1",
+            "evidence_type": "credit_score",
+            "content": {"score": 760, "dti": 0.20},
+        },
+        {
+            "evidence_id": "EV-2",
+            "evidence_type": "employment_status",
+            "content": {"tenure_months": 3},
+        },
+    ]
+    result = evaluate_policies(evidence, policies=[], proposed_decision="APPROVE")
+    assert result["hard_override"] is None
+    assert result["soft_penalty"] == 0.08
+    assert any(
+        c["policy_id"] == "POL-TENURE" and not c["passed"]
+        for c in result["checks"]
+    )
+
+
+def test_policy_engine_conservative_aggregation_and_explicit_action() -> None:
+    evidence = [
+        {
+            "evidence_id": "EV-1",
+            "evidence_type": "credit_score",
+            "content": {"score": 760, "dti": 0.20},
+        },
+        {
+            "evidence_id": "EV-2",
+            "evidence_type": "credit_score",
+            "content": {"score": 610, "dti": 0.35},
+        },
+    ]
+    explicit_reject_policy = [
+        {
+            "policy_id": "POL-STRICT-WARN",
+            "name": "Strict Credit Band",
+            "rule_type": "credit_warn",
+            "threshold": {"min_score": 580, "warn_below": 660},
+            "action": "REJECT",
+        }
+    ]
+    result = evaluate_policies(
+        evidence, policies=explicit_reject_policy, proposed_decision="APPROVE"
+    )
+    assert result["hard_override"] == "REJECT"
+    assert result["soft_penalty"] == 0.0
 
 
 def test_policy_engine_seeded_policies_compatibility() -> None:
