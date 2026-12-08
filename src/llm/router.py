@@ -18,8 +18,22 @@ from src.llm.claude_provider import ClaudeProvider
 from src.llm.gemini_provider import GeminiProvider
 from src.llm.mock_provider import MockProvider
 
-VALID_DECISIONS = {"APPROVE", "REJECT", "ESCALATE_TO_HUMAN"}
-VALID_OUTCOMES = {"repaid", "defaulted"}
+VALID_DECISIONS = {
+    "APPROVE",
+    "REJECT",
+    "ESCALATE_TO_HUMAN",
+    "RECOMMENDED",
+    "NEEDS_REVIEW",
+    "NOT_RECOMMENDED",
+}
+VALID_OUTCOMES = {
+    "repaid",
+    "defaulted",
+    "strong",
+    "meets",
+    "below",
+    "left_early",
+}
 VALID_STANCES = {"supports", "contradicts", "neutral"}
 VALID_POLARITIES = {"positive", "negative"}
 
@@ -181,10 +195,23 @@ def _parse_and_validate(raw_text: str) -> tuple[dict[str, Any] | None, str | Non
         if not isinstance(step["cited_evidence_ids"], list):
             return None, "cited_evidence_ids must be a list"
 
+    if "criteria_scores" in data and data["criteria_scores"] is not None:
+        if not isinstance(data["criteria_scores"], dict):
+            return None, "criteria_scores must be an object"
+        for k, v in data["criteria_scores"].items():
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                return None, f"Invalid score for criterion {k}: {v}"
+
     return data, None
 
 
 def _to_response(data: dict[str, Any], provider_name: str, raw_text: str) -> LLMResponse:
+    raw_scores = data.get("criteria_scores")
+    criteria_scores = (
+        {str(k): float(v) for k, v in raw_scores.items()}
+        if isinstance(raw_scores, dict)
+        else None
+    )
     return LLMResponse(
         claims=data["claims"],
         proposed_decision=data["proposed_decision"],
@@ -193,4 +220,5 @@ def _to_response(data: dict[str, Any], provider_name: str, raw_text: str) -> LLM
         llm_stated_confidence=float(data["llm_stated_confidence"]),
         provider_used=provider_name,
         raw_text=raw_text,
+        criteria_scores=criteria_scores,
     )

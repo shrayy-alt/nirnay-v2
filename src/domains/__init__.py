@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from src.domains.base import DomainPack
 from src.domains.loans import LoansPack
+from src.domains.recruitment import RecruitmentPack
 
 _DOMAIN_PACKS: dict[str, DomainPack] = {}
 
@@ -26,10 +27,12 @@ def list_domain_packs() -> list[DomainPack]:
 
 
 register_domain_pack(LoansPack())
+register_domain_pack(RecruitmentPack())
 
 __all__ = [
     "DomainPack",
     "LoansPack",
+    "RecruitmentPack",
     "get_domain_pack",
     "list_domain_packs",
     "register_domain_pack",

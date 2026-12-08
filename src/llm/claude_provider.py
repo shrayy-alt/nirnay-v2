@@ -51,6 +51,7 @@ class ClaudeProvider(LLMProvider):
             message = client.messages.create(
                 model=self.settings.claude_model,
                 max_tokens=1500,
+                temperature=0,
                 messages=[{"role": "user", "content": prompt}],
             )
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:

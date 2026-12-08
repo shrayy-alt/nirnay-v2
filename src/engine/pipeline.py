@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from src.config import Settings, load_settings
-from src.db.repository import NirnayRepository
+from src.db.repository import NirnayRepository, _utc_now_iso
 from src.domains import get_domain_pack
 from src.engine.confidence import compute_confidence
 from src.engine.graph import build_evidence_graph
@@ -16,6 +18,7 @@ from src.engine.learning import (
 )
 from src.engine.provenance import enrich_provenance
 from src.engine.trace import build_and_validate_trace
+from src.llm.base import LLMResponse
 from src.llm.router import LLMRouter
 
 VALID_OUTCOMES = ("repaid", "defaulted")
@@ -44,6 +47,13 @@ class NirnayPipeline:
         domain = str(case.get("domain") or "loans")
         pack = get_domain_pack(domain)
 
+        if domain == "recruitment" and case.get("job_id"):
+            job = self.repo.get_job(str(case["job_id"]))
+            if job:
+                case = dict(case)
+                case.setdefault("must_haves", job.get("must_haves") or [])
+                case.setdefault("rubric", job.get("rubric") or {})
+
         # 2. Load evidence, reference priors, policies, required types, and calibration bins.
         raw_evidence = self.repo.get_evidence_for_case(case_id)
         sources = self.repo.get_sources(domain=domain)
@@ -54,11 +64,16 @@ class NirnayPipeline:
         # 3. Enrich evidence with SHA-256 content hashes and Beta source reliabilities.
         enriched_evidence = enrich_provenance(raw_evidence, sources)
 
-        # 4. Prepare sanitized inputs and run LLM reasoning across configured providers.
+        # 4. Prepare sanitized inputs and run LLM reasoning (with SQLite cache for recruitment).
         sanitized_case, sanitized_evidence, excluded_fields = pack.prepare_for_llm(
             case, enriched_evidence
         )
-        llm_resp = self.router.analyze_case(sanitized_case, sanitized_evidence)
+        llm_resp = self._analyze_with_cache(
+            domain=domain,
+            pack=pack,
+            sanitized_case=sanitized_case,
+            sanitized_evidence=sanitized_evidence,
+        )
 
         # 5. Detect quantitative and categorical contradictions across evidence.
         conflicts = pack.detect_conflicts(enriched_evidence)
@@ -73,6 +88,8 @@ class NirnayPipeline:
             llm_resp.proposed_decision,
             case=case,
             llm_resp=llm_resp,
+            excluded_fields=excluded_fields,
+            conflicts=conflicts,
         )
 
         # 8. Compute calibrated confidence breakdown.
@@ -98,6 +115,8 @@ class NirnayPipeline:
             llm_resp=llm_resp,
             policy_result=policy_result,
         )
+        policy_result = dict(policy_result)
+        policy_result["final_decision"] = final_decision
 
         # 10. Build directed NetworkX evidence graph.
         evidence_graph = build_evidence_graph(
@@ -197,3 +216,94 @@ class NirnayPipeline:
             outcome = (case.get("seeded_outcome") if case else None) or default_outcome
             results.append(self.record_outcome(str(trace["trace_id"]), str(outcome)))
         return results
+
+    def record_human_review(
+        self,
+        trace_id: str,
+        reviewer: str,
+        action: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Append an immutable human review event without mutating the original AI trace."""
+        trace = self.repo.get_decision_trace(trace_id)
+        if trace is None:
+            raise KeyError(f"Unknown trace_id: {trace_id}")
+        if action not in ("confirmed", "overridden"):
+            raise ValueError(
+                f"Invalid human review action '{action}'; expected 'confirmed' or 'overridden'."
+            )
+        if not reviewer or not str(reviewer).strip():
+            raise ValueError("Reviewer name must be non-empty.")
+        if not reason or not str(reason).strip():
+            raise ValueError("Human review reason must be non-empty.")
+
+        timestamp = _utc_now_iso()
+        review_payload = {
+            "trace_id": trace_id,
+            "case_id": str(trace["case_id"]),
+            "status": action,
+            "reviewer": str(reviewer).strip(),
+            "action": action,
+            "reason": str(reason).strip(),
+            "timestamp": timestamp,
+        }
+        review_id = self.repo.add_human_review(review_payload)
+        return {"review_id": review_id, **review_payload}
+
+    def _active_model_name(self) -> str:
+        for h in self.router.get_health():
+            if h.get("configured", True):
+                return str(h.get("model") or h.get("provider") or "unknown")
+        return "mock"
+
+    def _analyze_with_cache(
+        self,
+        *,
+        domain: str,
+        pack: Any,
+        sanitized_case: dict[str, Any],
+        sanitized_evidence: list[dict[str, Any]],
+    ) -> LLMResponse:
+        if domain != "recruitment":
+            return self.router.analyze_case(sanitized_case, sanitized_evidence)
+
+        evidence_hash = hashlib.sha256(
+            json.dumps(sanitized_evidence, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        rubric_version = str(getattr(pack, "rubric_version", "v1"))
+        model_name = self._active_model_name()
+        cache_key = hashlib.sha256(
+            f"{evidence_hash}|{rubric_version}|{model_name}".encode("utf-8")
+        ).hexdigest()
+
+        cached = self.repo.get_llm_cache(cache_key)
+        if cached is not None:
+            resp_data = cached["response"]
+            return LLMResponse(
+                claims=resp_data["claims"],
+                proposed_decision=resp_data["proposed_decision"],
+                reasoning_path=resp_data["reasoning_path"],
+                predicted_outcome=resp_data["predicted_outcome"],
+                llm_stated_confidence=float(resp_data["llm_stated_confidence"]),
+                provider_used=str(cached["provider_used"]),
+                raw_text=json.dumps(resp_data),
+                criteria_scores=resp_data.get("criteria_scores"),
+            )
+
+        llm_resp = self.router.analyze_case(sanitized_case, sanitized_evidence)
+        cache_payload = {
+            "claims": llm_resp.claims,
+            "proposed_decision": llm_resp.proposed_decision,
+            "reasoning_path": llm_resp.reasoning_path,
+            "predicted_outcome": llm_resp.predicted_outcome,
+            "llm_stated_confidence": llm_resp.llm_stated_confidence,
+            "criteria_scores": llm_resp.criteria_scores,
+        }
+        self.repo.save_llm_cache(
+            cache_key=cache_key,
+            response=cache_payload,
+            provider_used=llm_resp.provider_used,
+            model_used=model_name,
+            rubric_version=rubric_version,
+        )
+        return llm_resp

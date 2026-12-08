@@ -50,6 +50,7 @@ class GeminiProvider(LLMProvider):
             response = client.models.generate_content(
                 model=self.settings.gemini_model,
                 contents=prompt,
+                config={"temperature": 0},
             )
         except genai_errors.APIError as exc:
             if getattr(exc, "code", None) in (401, 403):
