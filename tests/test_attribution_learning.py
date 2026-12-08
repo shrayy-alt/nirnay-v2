@@ -242,3 +242,33 @@ def test_brier_score_and_calibration_bins():
         calibration_bins=bins,
     )
     assert "final_confidence" in conf
+
+
+def test_nullable_and_out_of_range_confidence_guards():
+    """Verify safe_float handling for None/invalid uncertainty values and [0, 1] clamping."""
+    trace_with_nulls = {
+        **_case_e_trace(),
+        "uncertainty": {"llm_stated": None, "final_confidence": "bad-float"},
+    }
+    attr = attribute_error(trace_with_nulls, "defaulted")
+    assert attr is not None
+    assert attr["category"] == "reasoning_error"
+
+    edge_resolved = [
+        {
+            "uncertainty": {"final_confidence": None},
+            "predicted_outcome": "repaid",
+            "actual_outcome": "repaid",
+        },
+        {
+            "uncertainty": {"final_confidence": 1.35},
+            "predicted_outcome": "repaid",
+            "actual_outcome": "repaid",
+        },
+    ]
+    bins = recompute_calibration_bins(edge_resolved)
+    assert bins[0]["sample_count"] == 1
+    assert bins[0]["avg_confidence"] == pytest.approx(0.0, abs=1e-4)
+    assert bins[4]["sample_count"] == 1
+    assert bins[4]["avg_confidence"] == pytest.approx(1.0, abs=1e-4)
+    assert compute_brier_score(edge_resolved) == pytest.approx(0.5, abs=1e-6)

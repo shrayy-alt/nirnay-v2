@@ -4,24 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-def _cited_evidence_items(trace: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return evidence items cited in reasoning_path, or all evidence if none cited."""
-    evidence = trace.get("evidence") or []
-    cited_ids: set[str] = set()
-    for step in trace.get("reasoning_path") or []:
-        for ev_id in step.get("supporting_evidence") or []:
-            cited_ids.add(str(ev_id))
-
-    if not cited_ids:
-        return evidence
-
-    matched = [
-        ev
-        for ev in evidence
-        if str(ev.get("evidence_id") or ev.get("id") or "") in cited_ids
-    ]
-    return matched or evidence
+from src.engine.learning import cited_evidence_items, safe_float
 
 
 def _first_numeric(content: dict[str, Any], keys: tuple[str, ...]) -> float | None:
@@ -82,12 +65,12 @@ def attribute_error(trace: dict[str, Any], actual_outcome: str) -> dict[str, str
         }
 
     # 3. unreliable_source
-    cited_items = _cited_evidence_items(trace)
+    cited_items = cited_evidence_items(trace)
     low_rel = [
         ev
         for ev in cited_items
         if ev.get("source_reliability") is not None
-        and float(ev["source_reliability"]) < 0.60
+        and safe_float(ev.get("source_reliability"), 1.0) < 0.60
     ]
     if low_rel:
         names = ", ".join(
@@ -103,8 +86,8 @@ def attribute_error(trace: dict[str, Any], actual_outcome: str) -> dict[str, str
 
     # 4. overconfidence
     uncertainty = trace.get("uncertainty") or {}
-    llm_stated = float(uncertainty.get("llm_stated", 0.0))
-    final_conf = float(uncertainty.get("final_confidence", 0.0))
+    llm_stated = safe_float(uncertainty.get("llm_stated"), 0.0)
+    final_conf = safe_float(uncertainty.get("final_confidence"), 0.0)
     if (llm_stated - final_conf) > 0.20 or final_conf >= 0.75:
         return {
             "category": "overconfidence",

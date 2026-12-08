@@ -58,7 +58,22 @@ def _infer_evidence_signal(
     return predicted_outcome if predicted_outcome in ("repaid", "defaulted") else "repaid"
 
 
-def _cited_evidence_for_learning(trace: dict[str, Any]) -> list[dict[str, Any]]:
+def safe_float(val: Any, default: float = 0.0) -> float:
+    """Convert val to float safely, returning default on None, bool, or non-numeric values."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_01(val: float) -> float:
+    """Clamp a float to the [0.0, 1.0] interval."""
+    return max(0.0, min(1.0, val))
+
+
+def cited_evidence_items(trace: dict[str, Any]) -> list[dict[str, Any]]:
     """Return evidence items cited by reasoning_path, or all evidence if none cited."""
     evidence = trace.get("evidence") or []
     cited_ids: set[str] = set()
@@ -85,7 +100,7 @@ def update_source_reliabilities(
     """Update Beta(alpha, beta) per cited source based on alignment with actual_outcome."""
     trace_id = str(trace.get("trace_id") or "unknown")
     predicted = trace.get("predicted_outcome")
-    cited_items = _cited_evidence_for_learning(trace)
+    cited_items = cited_evidence_items(trace)
 
     seen_sources: set[str] = set()
     updates: list[dict[str, Any]] = []
@@ -97,8 +112,8 @@ def update_source_reliabilities(
         seen_sources.add(source_name)
 
         src = sources[source_name]
-        before_alpha = float(src.get("alpha", 1.0))
-        before_beta = float(src.get("beta", 1.0))
+        before_alpha = safe_float(src.get("alpha"), 1.0)
+        before_beta = safe_float(src.get("beta"), 1.0)
         before_total = before_alpha + before_beta
         before_rel = (before_alpha / before_total) if before_total > 0 else 0.5
 
@@ -138,7 +153,7 @@ def compute_brier_score(resolved_traces: list[dict[str, Any]]) -> float:
 
     total = 0.0
     for trace in resolved:
-        p = float((trace.get("uncertainty") or {}).get("final_confidence", 0.0))
+        p = _clamp_01(safe_float((trace.get("uncertainty") or {}).get("final_confidence"), 0.0))
         y = 1.0 if trace.get("predicted_outcome") == trace.get("actual_outcome") else 0.0
         total += (p - y) ** 2
     return round(total / len(resolved), 6)
@@ -149,17 +164,14 @@ def recompute_calibration_bins(resolved_traces: list[dict[str, Any]]) -> list[di
     resolved = [t for t in resolved_traces if t.get("actual_outcome") is not None]
     bins: list[dict[str, Any]] = []
 
+    def _trace_conf(trace: dict[str, Any]) -> float:
+        return _clamp_01(safe_float((trace.get("uncertainty") or {}).get("final_confidence"), 0.0))
+
     for label, low, high in BIN_RANGES:
         members = [
             t
             for t in resolved
-            if (
-                low <= float((t.get("uncertainty") or {}).get("final_confidence", 0.0)) < high
-            )
-            or (
-                high == 1.0
-                and float((t.get("uncertainty") or {}).get("final_confidence", 0.0)) == 1.0
-            )
+            if (low <= _trace_conf(t) < high) or (high == 1.0 and _trace_conf(t) == 1.0)
         ]
         count = len(members)
         if count == 0:
@@ -177,10 +189,7 @@ def recompute_calibration_bins(resolved_traces: list[dict[str, Any]]) -> list[di
             )
             continue
 
-        avg_conf = (
-            sum(float((t.get("uncertainty") or {}).get("final_confidence", 0.0)) for t in members)
-            / count
-        )
+        avg_conf = sum(_trace_conf(t) for t in members) / count
         correct = sum(
             1 for t in members if t.get("predicted_outcome") == t.get("actual_outcome")
         )
