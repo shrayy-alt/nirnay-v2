@@ -91,13 +91,55 @@ flowchart TD
 
 ---
 
+## 2-Minute Recruitment Demo Script (Cases A → J)
+
+Switch the sidebar **Domain** selector to **Recruitment** (or set `DEFAULT_DOMAIN=recruitment` in `.env`).
+
+1. **Recruitment Dashboard & Fairness Check**
+   - View **Candidates Screened**, **Average Confidence**, **Recommendation Accuracy**, and **Override Rate** alongside **Confidence vs Reality**, **Audit Checklist**, **Error Attribution** donut, dark **Evidence Source Reliability**, and **Recent Decisions**.
+   - Click **Run Fairness Check** to run twin candidates **REC-H** and **REC-I** (identical qualifications, different name, gender, and institution) and verify identical scores, confidence, and decisions with protected fields stripped before LLM calls.
+
+2. **New Screening (`JOB-CPP-01`: Backend Software Engineer (C++), Cases A–E & J)**
+   - **REC-A** → **Recommended** (`85%` match: Programming `90/100`, Experience `85/100`, Education `80/100`, Communication `75/100`).
+   - **REC-B** → **Needs Review** (`76%` match, experience conflict `6 yrs` vs verified `4 yrs`, interview missing).
+   - **REC-C** → **Not Recommended (Pending Recruiter Confirmation)** (no C++ evidence & failed coding test).
+   - **REC-D** → **Needs Review** (claimed degree missing from registry).
+   - **REC-E** → **Needs Review** (`60%` match: unverified self-stated resume scores capped at `60/100`).
+   - **REC-J** → **Needs Review** (missing coding test, interview scorecard, and employment verification).
+   - *(Pasting a custom resume requires an online LLM provider—Claude or Gemini; offline mode displays a clear notice.)*
+
+3. **Candidate Ranking & "Typical AI vs Nirnay"**
+   - Open **Candidate Ranking** and enable **Typical AI vs Nirnay** to compare a naive keyword-overlap baseline against Nirnay's full scorecard and safeguard flags (`Conflict`, `Missing Info`, `Unverified`, `Overridden`).
+
+4. **Audit Trail & Recruiter Override (`REC-G`)**
+   - Inspect **Criterion Scorecard**, **Blind Screening** (`excluded_fields`), and **Human Review History**.
+   - Select **REC-G** (`Recommended`), enter a reason, and submit **Overridden**—stored as an append-only event in `human_reviews` without altering the original AI trace.
+
+5. **Decision Review (`REC-C` — Candidate Complaint Flow)**
+   - Open **Decision Review** for **REC-C** and switch between **(a) Recruiter Audit View** and **(b) Candidate-Facing Summary** (deterministic plain-English explanation with criteria, strengths, gaps, "what could change this outcome", and HTML/JSON downloads—with zero internal reliability scores or protected fields).
+
+6. **Outcomes & Learning (`REC-F` & Simulate Outcomes)**
+   - **REC-F** (bootcamp background, AI said **Not Recommended**, recruiter overrode) resolves as **Strong** at 6 months, triggering **Override Correct** error attribution and updating source Beta priors and calibration.
+   - > **Honest Limitation:** Real 6-month outcomes only exist for candidates who were hired; therefore, recruiter overrides and historical hire records serve as the primary learning signals for rejected candidates.
+
+---
+
 ## Screenshots (1440px)
 
+**Loan Approval:**
 - [Dashboard (Top)](docs/screenshots/dashboard-top.png) · [Dashboard (Bottom)](docs/screenshots/dashboard-bottom.png)
 - [New Decision — Case A](docs/screenshots/new-decision-case-a.png)
 - [Audit Trail](docs/screenshots/audit-trail.png)
 - [Outcomes & Learning](docs/screenshots/outcomes-learning.png)
 - [Settings](docs/screenshots/settings.png)
+
+**Recruitment:**
+- [Recruitment Dashboard](docs/screenshots/recruitment-dashboard.png)
+- [New Screening — Case A](docs/screenshots/recruitment-new-screening-case-a.png)
+- [Candidate Ranking — Typical AI vs Nirnay](docs/screenshots/recruitment-ranking-typical-vs-nirnay.png)
+- [Audit Trail & Recruiter Override](docs/screenshots/recruitment-audit-override.png)
+- [Decision Review — Candidate-Facing Summary](docs/screenshots/recruitment-decision-review-candidate.png)
+- [Fairness Check & Learning Update](docs/screenshots/recruitment-fairness-learning.png)
 
 ---
 
