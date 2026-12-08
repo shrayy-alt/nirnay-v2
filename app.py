@@ -127,15 +127,20 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
         "contradicts": "#DC2626",
         "requires": ACCENT_BLUE,
         "supported_by": "#64748B",
+        "other": "#64748B",
     }
+
+    edges_by_rel: dict[str, list[tuple[str, str]]] = {}
+    for u, v, data in graph.edges(data=True):
+        rel_name = str(data.get("relation") or "other")
+        group = rel_name if rel_name in relation_colors else "other"
+        edges_by_rel.setdefault(group, []).append((u, v))
 
     fig = go.Figure()
     for rel, color in relation_colors.items():
         edge_x: list[float | None] = []
         edge_y: list[float | None] = []
-        for u, v, data in graph.edges(data=True):
-            if data.get("relation", "supported_by") != rel:
-                continue
+        for u, v in edges_by_rel.get(rel, []):
             x0, y0 = pos[u]
             x1, y1 = pos[v]
             edge_x.extend([x0, x1, None])
@@ -158,22 +163,28 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
         "policy": "#7C3AED",
         "decision": "#16A34A",
         "applicant": "#334155",
+        "other": "#64748B",
     }
+    nodes_by_type: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for nid, data in graph.nodes(data=True):
+        raw_type = str(data.get("node_type") or "other")
+        group = raw_type if raw_type in node_colors else "other"
+        nodes_by_type.setdefault(group, []).append((nid, data))
+
     for ntype, color in node_colors.items():
         xs: list[float] = []
         ys: list[float] = []
         texts: list[str] = []
         hovers: list[str] = []
-        for nid, data in graph.nodes(data=True):
-            if data.get("node_type", "evidence") != ntype:
-                continue
+        for nid, data in nodes_by_type.get(ntype, []):
             x, y = pos[nid]
             xs.append(x)
             ys.append(y)
             label = str(data.get("label") or nid)
             short = label if len(label) <= 28 else f"{label[:25]}..."
             texts.append(short)
-            hovers.append(f"<b>{nid}</b> ({ntype})<br>{label}")
+            raw_ntype = str(data.get("node_type") or ntype)
+            hovers.append(f"<b>{nid}</b> ({raw_ntype})<br>{label}")
         if xs:
             fig.add_trace(
                 go.Scatter(
@@ -248,6 +259,7 @@ def _render_sidebar(pipeline: NirnayPipeline) -> None:
             if results:
                 st.session_state["last_learning_result"] = results[-1]
                 st.session_state["learning_trace_id"] = results[-1]["trace"]["trace_id"]
+                st.session_state["outcome_trace_select"] = results[-1]["trace"]["trace_id"]
                 st.success(f"Resolved {len(results)} pending trace(s).")
             else:
                 st.info("No pending traces to simulate.")
@@ -452,12 +464,14 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
 
     trace_ids = [str(t["trace_id"]) for t in traces]
     default_id = st.session_state.get("active_trace_id")
-    default_idx = trace_ids.index(default_id) if default_id in trace_ids else 0
+    fallback_id = default_id if default_id in trace_ids else trace_ids[0]
+    if st.session_state.get("audit_trace_select") not in trace_ids:
+        st.session_state["audit_trace_select"] = fallback_id
+    st.session_state.setdefault("audit_trace_select", fallback_id)
 
     selected_id = st.selectbox(
         "Select Trace to Inspect",
         options=trace_ids,
-        index=default_idx,
         key="audit_trace_select",
     )
     trace = repo.get_decision_trace(selected_id)
@@ -559,12 +573,14 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
 
     trace_ids = [str(t["trace_id"]) for t in traces]
     preferred = st.session_state.get("learning_trace_id") or "TRACE-CASE-E-SEED"
-    default_idx = trace_ids.index(preferred) if preferred in trace_ids else 0
+    fallback_id = preferred if preferred in trace_ids else trace_ids[0]
+    if st.session_state.get("outcome_trace_select") not in trace_ids:
+        st.session_state["outcome_trace_select"] = fallback_id
+    st.session_state.setdefault("outcome_trace_select", fallback_id)
 
     selected_id = st.selectbox(
         "Select Trace",
         options=trace_ids,
-        index=default_idx,
         key="outcome_trace_select",
     )
     trace = repo.get_decision_trace(selected_id)
