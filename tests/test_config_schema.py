@@ -7,6 +7,7 @@ from src.config import load_settings
 
 
 def test_load_settings_defaults(monkeypatch):
+    monkeypatch.setattr("src.config.load_dotenv", lambda *a, **kw: False)
     for var in (
         "ANTHROPIC_API_KEY",
         "CLAUDE_MODEL",
@@ -24,7 +25,7 @@ def test_load_settings_defaults(monkeypatch):
     assert settings.gemini_model == "gemini-3.8-flash"
     assert settings.confidence_threshold == 0.65
     assert settings.db_path == "nirnay.db"
-    assert settings.llm_timeout_seconds == 30.0
+    assert settings.llm_timeout_seconds == 15.0
     assert settings.anthropic_api_key == ""
     assert settings.gemini_api_key == ""
 

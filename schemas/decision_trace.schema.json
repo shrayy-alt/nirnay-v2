@@ -80,15 +80,43 @@
     },
     "uncertainty": {
       "type": "object",
+      "required": [
+        "llm_stated",
+        "evidence_score",
+        "conflict_penalty",
+        "missing_penalty",
+        "calibration_factor",
+        "final_confidence"
+      ],
       "properties": {
-        "raw_confidence": {
-          "type": "number"
+        "llm_stated": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
-        "calibrated_confidence": {
-          "type": "number"
+        "evidence_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
-        "penalties": {
-          "type": "array"
+        "conflict_penalty": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "missing_penalty": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "calibration_factor": {
+          "type": "number",
+          "minimum": 0
+        },
+        "final_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       }
     },
