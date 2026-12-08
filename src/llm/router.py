@@ -8,7 +8,12 @@ import time
 from typing import Any
 
 from src.config import Settings, load_settings
-from src.llm.base import LLMProvider, LLMResponse, ProviderConfigurationError
+from src.llm.base import (
+    LLMProvider,
+    LLMResponse,
+    ProviderAuthError,
+    ProviderConfigurationError,
+)
 from src.llm.claude_provider import ClaudeProvider
 from src.llm.gemini_provider import GeminiProvider
 from src.llm.mock_provider import MockProvider
@@ -58,7 +63,7 @@ class LLMRouter:
 
             try:
                 raw_text = self._call_with_retries(provider, case, evidence)
-            except ProviderConfigurationError as exc:
+            except (ProviderConfigurationError, ProviderAuthError) as exc:
                 errors.append(f"{provider.name}: {exc}")
                 continue
             except Exception as exc:
@@ -101,7 +106,7 @@ class LLMRouter:
         for attempt in range(max_retries + 1):
             try:
                 return provider.generate_decision(case, evidence)
-            except ProviderConfigurationError:
+            except (ProviderConfigurationError, ProviderAuthError):
                 raise
             except Exception as exc:
                 last_exc = exc

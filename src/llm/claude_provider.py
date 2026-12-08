@@ -9,6 +9,7 @@ import anthropic
 from src.config import Settings, load_settings
 from src.llm.base import (
     LLMProvider,
+    ProviderAuthError,
     ProviderConfigurationError,
     build_decision_prompt,
 )
@@ -46,11 +47,14 @@ class ClaudeProvider(LLMProvider):
             api_key=api_key,
             timeout=self.settings.llm_timeout_seconds,
         )
-        message = client.messages.create(
-            model=self.settings.claude_model,
-            max_tokens=1500,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        try:
+            message = client.messages.create(
+                model=self.settings.claude_model,
+                max_tokens=1500,
+                messages=[{"role": "user", "content": prompt}],
+            )
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            raise ProviderAuthError(str(exc)) from exc
         parts: list[str] = []
         for block in getattr(message, "content", []) or []:
             text = getattr(block, "text", None)

@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
+
+import anthropic
+from google.genai import errors as genai_errors
+import pytest
 
 from src.config import Settings
 from src.llm import (
+    ClaudeProvider,
+    GeminiProvider,
     LLMProvider,
     LLMResponse,
     LLMRouter,
     MockProvider,
+    ProviderAuthError,
+    ProviderConfigurationError,
 )
 
 
@@ -182,3 +191,125 @@ def test_mock_provider_handles_cases_a_through_e() -> None:
     assert decisions["CASE-C"].proposed_decision == "ESCALATE_TO_HUMAN"
     assert decisions["CASE-D"].proposed_decision == "REJECT"
     assert decisions["CASE-E"].proposed_decision == "APPROVE"
+
+
+def test_auth_error_fast_fails_without_retrying() -> None:
+    claude = _StubProvider(
+        "anthropic",
+        [
+            ProviderAuthError("401 invalid api key"),
+            json.dumps(_valid_payload()),
+        ],
+    )
+    gemini = _StubProvider("gemini", [json.dumps(_valid_payload())])
+    router = LLMRouter(providers=[claude, gemini], backoff_base=0.5)
+
+    result = router.analyze_case(SAMPLE_CASE, SAMPLE_EVIDENCE)
+
+    assert result.provider_used == "gemini"
+    assert len(claude.calls) == 1  # Fast-fail: no transient retries
+    assert len(gemini.calls) == 1
+
+
+def test_repair_retry_succeeds_on_second_attempt() -> None:
+    claude = _StubProvider(
+        "anthropic",
+        ["not valid json", json.dumps(_valid_payload(proposed_decision="REJECT", predicted_outcome="defaulted"))],
+    )
+    gemini = _StubProvider("gemini", [json.dumps(_valid_payload())])
+    router = LLMRouter(providers=[claude, gemini], backoff_base=0.0)
+
+    result = router.analyze_case(SAMPLE_CASE, SAMPLE_EVIDENCE)
+
+    assert result.provider_used == "anthropic"
+    assert result.proposed_decision == "REJECT"
+    assert len(claude.calls) == 2
+    assert claude.calls[0] is None
+    assert claude.calls[1] is not None
+    assert len(gemini.calls) == 0
+
+
+def test_claude_provider_sdk_timeout_text_and_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    empty_provider = ClaudeProvider(Settings(anthropic_api_key=""))
+    with pytest.raises(ProviderConfigurationError):
+        empty_provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)
+
+    captured: dict[str, Any] = {}
+
+    class _FakeMessages:
+        def create(self, **kwargs: Any) -> Any:
+            captured["create_kwargs"] = kwargs
+            return SimpleNamespace(
+                content=[SimpleNamespace(text=json.dumps(_valid_payload()))]
+            )
+
+    class _FakeAnthropicClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["init_kwargs"] = kwargs
+            self.messages = _FakeMessages()
+
+    monkeypatch.setattr(anthropic, "Anthropic", _FakeAnthropicClient)
+
+    provider = ClaudeProvider(
+        Settings(anthropic_api_key="sk-ant-test", claude_model="claude-sonnet-5-5", llm_timeout_seconds=12.0)
+    )
+    raw = provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)
+    assert json.loads(raw)["proposed_decision"] == "APPROVE"
+    assert captured["init_kwargs"]["timeout"] == 12.0
+    assert captured["create_kwargs"]["model"] == "claude-sonnet-5-5"
+
+    class _AuthFailMessages:
+        def create(self, **kwargs: Any) -> Any:
+            req = SimpleNamespace(method="POST", url="https://api.anthropic.com/v1/messages", headers={})
+            resp = SimpleNamespace(status_code=401, headers={}, request=req)
+            raise anthropic.AuthenticationError("Invalid API key", response=resp, body=None)
+
+    class _AuthFailClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self.messages = _AuthFailMessages()
+
+    monkeypatch.setattr(anthropic, "Anthropic", _AuthFailClient)
+    with pytest.raises(ProviderAuthError):
+        provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)
+
+
+def test_gemini_provider_sdk_timeout_text_and_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from google import genai
+
+    empty_provider = GeminiProvider(Settings(gemini_api_key=""))
+    with pytest.raises(ProviderConfigurationError):
+        empty_provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)
+
+    captured: dict[str, Any] = {}
+
+    class _FakeModels:
+        def generate_content(self, **kwargs: Any) -> Any:
+            captured["gen_kwargs"] = kwargs
+            return SimpleNamespace(text=json.dumps(_valid_payload()))
+
+    class _FakeGenAIClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["init_kwargs"] = kwargs
+            self.models = _FakeModels()
+
+    monkeypatch.setattr(genai, "Client", _FakeGenAIClient)
+
+    provider = GeminiProvider(
+        Settings(gemini_api_key="gem-test", gemini_model="gemini-3.8-flash", llm_timeout_seconds=12.5)
+    )
+    raw = provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)
+    assert json.loads(raw)["proposed_decision"] == "APPROVE"
+    assert captured["init_kwargs"]["http_options"] == {"timeout": 12500}
+    assert captured["gen_kwargs"]["model"] == "gemini-3.8-flash"
+
+    class _AuthFailModels:
+        def generate_content(self, **kwargs: Any) -> Any:
+            raise genai_errors.APIError(code=403, response_json={"error": {"message": "Permission denied"}})
+
+    class _AuthFailGenAIClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self.models = _AuthFailModels()
+
+    monkeypatch.setattr(genai, "Client", _AuthFailGenAIClient)
+    with pytest.raises(ProviderAuthError):
+        provider.generate_decision(SAMPLE_CASE, SAMPLE_EVIDENCE)

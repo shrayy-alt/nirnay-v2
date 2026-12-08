@@ -12,6 +12,10 @@ class ProviderConfigurationError(RuntimeError):
     """Raised when a provider is missing required configuration or credentials."""
 
 
+class ProviderAuthError(RuntimeError):
+    """Raised when a provider fails authentication or permission checks (401/403)."""
+
+
 @dataclass(frozen=True)
 class LLMResponse:
     """Validated structured response from an LLM provider."""
