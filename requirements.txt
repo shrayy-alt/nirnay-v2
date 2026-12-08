@@ -1,0 +1,8 @@
+anthropic
+google-genai
+python-dotenv
+networkx
+streamlit
+plotly
+jsonschema
+pytest

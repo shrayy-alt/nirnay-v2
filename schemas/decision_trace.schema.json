@@ -1,0 +1,123 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "NirnayDecisionTrace",
+  "description": "Formal audit trace schema for a Nirnay loan decision.",
+  "type": "object",
+  "required": [
+    "trace_id",
+    "case_id",
+    "timestamp",
+    "provider_used",
+    "evidence",
+    "evidence_graph",
+    "reasoning_path",
+    "conflicts",
+    "missing_info",
+    "policy_checks",
+    "uncertainty",
+    "decision",
+    "predicted_outcome",
+    "actual_outcome",
+    "error_attribution"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider_used": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "evidence_graph": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array"
+        },
+        "edges": {
+          "type": "array"
+        }
+      }
+    },
+    "reasoning_path": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "missing_info": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "policy_checks": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "uncertainty": {
+      "type": "object",
+      "properties": {
+        "raw_confidence": {
+          "type": "number"
+        },
+        "calibrated_confidence": {
+          "type": "number"
+        },
+        "penalties": {
+          "type": "array"
+        }
+      }
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "APPROVE",
+        "REJECT",
+        "ESCALATE_TO_HUMAN"
+      ]
+    },
+    "predicted_outcome": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "actual_outcome": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "error_attribution": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": true
+}
