@@ -21,8 +21,8 @@ ACCENT_BLUE = "#2563EB"
 DEMO_CASE_LABELS: dict[str, str] = {
     "CASE-A": "Case A — Clean Approve (Rohan Kulkarni · ₹12,00,000)",
     "CASE-B": "Case B — Conflicting Evidence (Priya Nair · ₹14,00,000)",
-    "CASE-C": "Case C — Missing Information (Vikram Mehta · ₹8,50,000)",
-    "CASE-D": "Case D — Hard Policy Block (Arjun Reddy · ₹15,00,000)",
+    "CASE-C": "Case C — Missing Information (Vikram Deshmukh · ₹8,00,000)",
+    "CASE-D": "Case D — Hard Policy Block (Siddharth Verma · ₹18,00,000)",
     "CASE-E": "Case E — Confident but Wrong (Ananya Sharma · ₹10,00,000)",
 }
 
