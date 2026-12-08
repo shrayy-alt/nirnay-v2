@@ -20,7 +20,7 @@ streamlit run app.py
 
 ```mermaid
 flowchart TD
-    UI["Streamlit UI (app.py): Decide · Audit Trail · Outcome & Learning · Dashboard"]
+    UI["Streamlit UI (app.py): Dashboard · New Decision · Audit Trail · Outcomes & Learning · Settings"]
     PIPE["NirnayPipeline (src/engine/pipeline.py)"]
     DB[("SQLite (NirnayRepository)")]
 
@@ -58,30 +58,46 @@ flowchart TD
 
 ## 2-Minute Demo Script (Cases A → E)
 
-1. **Case A — Clean Approve (`Rohan Kulkarni`, `₹12,00,000`, Home Renovation)**
-   - In the **Decide** tab, select **Case A** and click **Run Decision**.
-   - **Observe:** CIBIL `782`, DTI `22%`, stated income (`₹18,00,000`) aligns with bank inflows (`₹17,80,000`) and ITR (`₹17,95,000`). Result is **Approve** with high calibrated confidence (`~79%`).
+1. **Dashboard Overview**
+   - Open the app on **Dashboard** to see the 4 live KPI cards (**Average Confidence**, **Decisions Audited**, **Prediction Accuracy**, **Calibration Error**), **Confidence vs Reality** spline chart (`Last 50 / Last 100 / All`), **Audit Checklist** (8 steps), **Error Attribution** donut, dark **Evidence Source Reliability** card, and **Recent Decisions**.
+
+2. **Case A — Clean Approve (`Rohan Kulkarni`, `₹12,00,000`, Home Renovation)**
+   - Click **New Decision** in the sidebar (or header), select **Case A**, and click **Run Decision**.
+   - **Observe:** CIBIL `782`, DTI `22%`, stated income (`₹18,00,000`) aligns with bank inflows (`₹17,80,000`) and ITR (`₹17,95,000`). Result is **Approve** with a `79%` calibrated confidence ring.
    - Switch to **Audit Trail** to inspect the provenance table (`Evidence ID | Source | Evidence Type | Retrieved On | Fingerprint | Reliability`), the interactive **Evidence & Policy Graph**, and the downloadable JSON trace.
 
-2. **Case B — Conflicting Evidence (`Priya Nair`, `₹14,00,000`, Business Expansion)**
-   - In **Decide**, select **Case B** and click **Run Decision**.
+3. **Case B — Conflicting Evidence (`Priya Nair`, `₹14,00,000`, Business Expansion)**
+   - In **New Decision**, select **Case B** and click **Run Decision**.
    - **Observe:** Stated income is `₹14,00,000`, but bank inflows (`₹6,20,000`) and ITR (`₹6,40,000`) show a >25% discrepancy.
    - **Result:** Triggers Income Consistency Check (`POL-004`) and conflict penalty → **Escalate to Human**. Open **Audit Trail** → **Detected Conflicts** to see the flagged contradiction.
 
-3. **Case C — Missing Information (`Vikram Deshmukh`, `₹8,00,000`, Education Loan)**
-   - In **Decide**, select **Case C** and click **Run Decision**.
+4. **Case C — Missing Information (`Vikram Deshmukh`, `₹8,00,000`, Education Loan)**
+   - In **New Decision**, select **Case C** and click **Run Decision**.
    - **Observe:** **Income Proof (ITR / Form-16)** is absent.
    - **Result:** Missing-info detector penalizes confidence and forces **Escalate to Human**. Open **Audit Trail** → **Missing Information Checklist** to see `❌ Income Proof (ITR / Form-16) — Missing`.
 
-4. **Case D — Hard Policy Block (`Siddharth Verma`, `₹18,00,000`, Equipment Purchase)**
-   - In **Decide**, select **Case D** and click **Run Decision**.
+5. **Case D — Hard Policy Block (`Siddharth Verma`, `₹18,00,000`, Equipment Purchase)**
+   - In **New Decision**, select **Case D** and click **Run Decision**.
    - **Observe:** Strong financials (CIBIL `690`, `₹22,00,000` income), but **Fraud Watchlist** is flagged (`2` hits: *"PAN linked to shell entity alert"*).
    - **Result:** Deterministic policy `POL-003` overrides AI reasoning → **Reject**.
 
-5. **Case E — Outcome Feedback & Calibration (`Ananya Sharma`, `₹10,00,000`, Working Capital)**
+6. **Case E — Outcome Feedback & Calibration (`Ananya Sharma`, `₹10,00,000`, Working Capital)**
    - Case E is pre-seeded with a pending trace (`TRACE-CASE-E-SEED`, decision **Approve**, predicted **Repaid**).
-   - Open **Outcome & Learning**, select `TRACE-CASE-E-SEED`, choose **Defaulted**, and click **Record Actual Outcome** (or click **Simulate Outcomes** in the sidebar).
-   - **Observe:** **Error Attribution** diagnoses **Overconfidence**, **Before / After Learning Delta** updates **Calibration Error** (in `%` / `pts`) and source **Reliability** percentages, and the **Dashboard** tab reflects the updated calibration curve, reliability chart, and calibration error trend.
+   - Open **Outcomes & Learning**, select `TRACE-CASE-E-SEED`, choose **Defaulted**, and click **Record Actual Outcome** (or click **Simulate Outcomes** on the Dashboard header).
+   - **Observe:** **Error Attribution** diagnoses **Overconfidence**, **Before / After Learning Delta** updates **Calibration Error** (in `%` / `pts`) and source **Reliability** percentages, and returning to **Dashboard** shows the updated KPIs, **Audit Checklist** (`8 of 8 Done`), **Error Attribution** donut, and **Evidence Source Reliability** bars.
+
+7. **Settings**
+   - Open **Settings** in the sidebar to check Claude/Gemini provider status, configured model IDs (`claude-sonnet-5-5`, `gemini-3.8-flash`), display timezone, or click **Reseed Mock Database** to reset the demo.
+
+---
+
+## Screenshots (1440px)
+
+- [Dashboard (Top)](docs/screenshots/dashboard-top.png) · [Dashboard (Bottom)](docs/screenshots/dashboard-bottom.png)
+- [New Decision — Case A](docs/screenshots/new-decision-case-a.png)
+- [Audit Trail](docs/screenshots/audit-trail.png)
+- [Outcomes & Learning](docs/screenshots/outcomes-learning.png)
+- [Settings](docs/screenshots/settings.png)
 
 ---
 

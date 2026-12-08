@@ -36,10 +36,11 @@ html, body, [class*="css"], [data-testid="stAppViewContainer"] {{
     background: linear-gradient(135deg, {TOKENS["bg_start"]} 0%, {TOKENS["bg_end"]} 100%);
 }}
 
-/* Hide Streamlit chrome */
+/* Hide Streamlit chrome while keeping sidebar toggle reachable */
 #MainMenu {{visibility: hidden;}}
 footer {{visibility: hidden;}}
-[data-testid="stHeader"] {{display: none;}}
+[data-testid="stToolbarActions"], [data-testid="stAppDeployButton"] {{display: none;}}
+[data-testid="stHeader"] {{background: transparent !important; height: 2.5rem;}}
 
 /* Main block spacing */
 .main .block-container {{
@@ -54,6 +55,14 @@ section[data-testid="stSidebar"] {{
     min-width: 240px !important;
     background: {TOKENS["card_bg"]};
     border-right: 1px solid rgba(17, 24, 39, 0.06);
+}}
+
+@media (min-width: 768px) {{
+    section[data-testid="stSidebar"] {{
+        display: flex !important;
+        visibility: visible !important;
+        transform: none !important;
+    }}
 }}
 
 section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {{
