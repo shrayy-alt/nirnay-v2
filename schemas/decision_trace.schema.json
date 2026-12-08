@@ -125,7 +125,10 @@
       "enum": [
         "APPROVE",
         "REJECT",
-        "ESCALATE_TO_HUMAN"
+        "ESCALATE_TO_HUMAN",
+        "RECOMMENDED",
+        "NEEDS_REVIEW",
+        "NOT_RECOMMENDED"
       ]
     },
     "predicted_outcome": {
@@ -141,6 +144,42 @@
       ]
     },
     "error_attribution": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "domain": {
+      "type": "string"
+    },
+    "job_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "documents_evaluated": {
+      "type": "array"
+    },
+    "criteria_used": {
+      "type": "array"
+    },
+    "scores": {
+      "type": "object"
+    },
+    "overall_match": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "excluded_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "human_review": {
       "type": [
         "object",
         "null"

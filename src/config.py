@@ -17,6 +17,7 @@ class Settings:
     db_path: str = "nirnay.db"
     llm_timeout_seconds: float = 15.0
     confidence_threshold: float = 0.65
+    default_domain: str = "loans"
 
 
 def load_settings() -> Settings:
@@ -35,4 +36,5 @@ def load_settings() -> Settings:
         confidence_threshold=float(
             os.getenv("CONFIDENCE_THRESHOLD") or defaults.confidence_threshold
         ),
+        default_domain=os.getenv("DEFAULT_DOMAIN") or defaults.default_domain,
     )

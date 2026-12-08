@@ -49,6 +49,7 @@ def build_and_validate_trace(
     trace_id: str | None = None,
     timestamp: str | None = None,
     schema_path: str | Path | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Construct a decision trace and validate it against decision_trace.schema.json."""
     trace: dict[str, Any] = {
@@ -68,6 +69,10 @@ def build_and_validate_trace(
         "actual_outcome": actual_outcome,
         "error_attribution": error_attribution,
     }
+    if extras:
+        for key, value in extras.items():
+            if key not in trace:
+                trace[key] = value
 
     resolved_path = Path(schema_path) if schema_path else DEFAULT_SCHEMA_PATH
     schema = json.loads(resolved_path.read_text(encoding="utf-8"))
