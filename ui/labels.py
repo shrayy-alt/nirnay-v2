@@ -212,4 +212,9 @@ def clean_display_text(text: str | None) -> str:
         lambda m: VALUE_LABELS.get(m.group(1), humanize(m.group(1))),
         s,
     )
+    s = re.sub(
+        r"\b([A-Z]+(?:_[A-Z0-9]+)+)\b",
+        lambda m: VALUE_LABELS.get(m.group(1), humanize(m.group(1))),
+        s,
+    )
     return s
