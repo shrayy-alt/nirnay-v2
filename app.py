@@ -15,6 +15,8 @@ from src.config import load_settings
 from src.db.repository import NirnayRepository
 from src.engine.learning import compute_brier_score
 from src.engine.pipeline import NirnayPipeline
+from ui.format import brier_percent, format_datetime, percent, points, relative_time
+from ui.labels import TOOLTIPS, clean_display_text, column_label, value_label
 
 ACCENT_BLUE = "#2563EB"
 
@@ -59,17 +61,18 @@ def format_inr(amount: float | int | None) -> str:
 
 
 def render_decision_badge(decision: str) -> str:
-    """Return styled HTML badge for APPROVE / REJECT / ESCALATE_TO_HUMAN."""
+    """Return styled HTML badge for Approve / Reject / Escalate to Human."""
     styles = {
         "APPROVE": ("#DCFCE7", "#166534", "#16A34A"),
         "REJECT": ("#FEE2E2", "#991B1B", "#DC2626"),
         "ESCALATE_TO_HUMAN": ("#FEF3C7", "#92400E", "#D97706"),
     }
     bg, fg, border = styles.get(decision, ("#E5E7EB", "#1F2937", "#6B7280"))
+    label = value_label(decision)
     return (
         f'<span style="display:inline-block;padding:0.3rem 0.85rem;border-radius:999px;'
         f'background:{bg};color:{fg};border:1px solid {border};font-weight:700;'
-        f'font-size:0.95rem;letter-spacing:0.02em;">{decision}</span>'
+        f'font-size:0.95rem;letter-spacing:0.02em;">{label}</span>'
     )
 
 
@@ -152,7 +155,7 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
                     y=edge_y,
                     mode="lines",
                     line=dict(width=1.8, color=color),
-                    name=f"Edge: {rel}",
+                    name=f"Edge: {value_label(rel)}",
                     hoverinfo="none",
                 )
             )
@@ -180,11 +183,20 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
             x, y = pos[nid]
             xs.append(x)
             ys.append(y)
+            raw_ntype = str(data.get("node_type") or ntype)
             label = str(data.get("label") or nid)
+            if raw_ntype == "decision":
+                raw_dec = label.split(":", 1)[1].strip() if ":" in label else label
+                label = value_label(raw_dec)
+            elif raw_ntype == "evidence":
+                if ":" in label:
+                    src_part, rest = label.split(":", 1)
+                    label = f"{value_label(src_part.strip())}: {clean_display_text(rest.strip())}"
+                else:
+                    label = clean_display_text(label)
             short = label if len(label) <= 28 else f"{label[:25]}..."
             texts.append(short)
-            raw_ntype = str(data.get("node_type") or ntype)
-            hovers.append(f"<b>{nid}</b> ({raw_ntype})<br>{label}")
+            hovers.append(f"<b>{nid}</b> ({value_label(raw_ntype)})<br>{label}")
         if xs:
             fig.add_trace(
                 go.Scatter(
@@ -196,7 +208,7 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
                     textposition="top center",
                     hovertext=hovers,
                     hoverinfo="text",
-                    name=f"Node: {ntype}",
+                    name=f"Node: {value_label(ntype)}",
                 )
             )
 
@@ -213,8 +225,8 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
     return fig
 
 
-def _render_sidebar(pipeline: NirnayPipeline) -> None:
-    """Render LLM provider health and outcome simulation controls in sidebar."""
+def _render_sidebar(pipeline: NirnayPipeline, repo: NirnayRepository) -> None:
+    """Render LLM provider health, outcome simulation, and recent decisions in sidebar."""
     with st.sidebar:
         st.markdown(
             f"<h2 style='color:{ACCENT_BLUE};margin-bottom:0.2rem;'>⚖️ Nirnay</h2>"
@@ -233,23 +245,18 @@ def _render_sidebar(pipeline: NirnayPipeline) -> None:
         st.markdown(
             f"<span style='display:inline-block;padding:0.25rem 0.65rem;border-radius:6px;"
             f"background:{ACCENT_BLUE};color:#FFFFFF;font-weight:600;font-size:0.85rem;'>"
-            f"{active_provider.upper()}</span>",
+            f"{value_label(active_provider)}</span>",
             unsafe_allow_html=True,
         )
 
         st.markdown("**Provider Health**")
-        display_names = {
-            "anthropic": "Anthropic",
-            "gemini": "Gemini",
-            "mock": "Offline Mock",
-        }
         for h in health_list:
             pname = str(h.get("provider", ""))
-            label = display_names.get(pname, pname)
+            label = value_label(pname)
             ready = bool(h.get("configured"))
             icon = "🟢" if ready else "⚪"
-            status_txt = str(h.get("status") or ("ready" if ready else "unconfigured"))
-            st.caption(f"{icon} **{label}** (`{pname}`) — {status_txt}")
+            status_txt = value_label(str(h.get("status") or ("ready" if ready else "unconfigured")))
+            st.caption(f"{icon} **{label}** — {status_txt}")
 
         st.divider()
         st.markdown("**Outcome Simulation**")
@@ -263,6 +270,17 @@ def _render_sidebar(pipeline: NirnayPipeline) -> None:
                 st.success(f"Resolved {len(results)} pending trace(s).")
             else:
                 st.info("No pending traces to simulate.")
+
+        st.divider()
+        st.markdown("**Recent Decisions**")
+        recent = _list_all_traces(repo)[:5]
+        if recent:
+            for item in recent:
+                dec_label = value_label(str(item.get("decision") or ""))
+                rel_ts = relative_time(item.get("timestamp"))
+                st.caption(f"**{item['case_id']}** · {dec_label} · {rel_ts}")
+        else:
+            st.caption("No decisions recorded yet.")
 
 
 def _render_decide_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> None:
@@ -430,19 +448,23 @@ def _render_decide_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> None
             st.markdown("**Decision**")
             st.markdown(render_decision_badge(str(trace["decision"])), unsafe_allow_html=True)
         with col_b:
-            st.metric("Final Confidence", f"{final_conf:.1%}")
+            st.metric("Final Confidence", percent(final_conf))
         with col_c:
-            st.metric("LLM-Stated Confidence", f"{llm_conf:.1%}", delta=f"Gap: {gap:+.1%}", delta_color="off")
+            st.metric("LLM-Stated Confidence", percent(llm_conf), delta=f"Gap: {points(gap)}", delta_color="off")
         with col_d:
-            st.metric("Predicted Outcome", str(trace.get("predicted_outcome") or "N/A").upper())
+            st.metric("Predicted Outcome", value_label(trace.get("predicted_outcome")))
 
-        st.progress(min(1.0, max(0.0, final_conf)), text=f"Calibrated Confidence: {final_conf:.2f} (vs LLM-stated {llm_conf:.2f})")
+        st.progress(
+            min(1.0, max(0.0, final_conf)),
+            text=f"Calibrated Confidence: {percent(final_conf)} (vs LLM-stated {percent(llm_conf)})",
+        )
 
-        amount_str = format_inr(case["requested_amount"]) if case else "N/A"
+        amount_str = format_inr(case["requested_amount"]) if case else "—"
         name_str = case["applicant_name"] if case else trace["case_id"]
+        decided_str = format_datetime(trace.get("timestamp"))
         st.markdown(
             f"**Trace:** `{trace['trace_id']}` · **Case:** `{trace['case_id']}` ({name_str}, {amount_str}) · "
-            f"**Provider:** `{trace['provider_used']}`"
+            f"**Provider:** {value_label(trace.get('provider_used'))} · **Decided:** {decided_str}"
         )
         st.caption(
             f"Conflicts: {len(trace.get('conflicts') or [])} · "
@@ -450,7 +472,7 @@ def _render_decide_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> None
             f"Policy Checks: {len(trace.get('policy_checks') or [])}"
         )
         for step in trace.get("reasoning_path") or []:
-            desc = step.get("description") or step.get("claim") or ""
+            desc = clean_display_text(step.get("description") or step.get("claim") or "")
             st.markdown(f"- **Step {step.get('step', '?')}:** {desc}")
 
 
@@ -488,15 +510,36 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
             content_hash = str(ev.get("content_hash") or "")
             rows.append(
                 {
-                    "evidence_id": ev.get("evidence_id") or ev.get("id"),
-                    "source": ev.get("source") or ev.get("source_name"),
-                    "source_type": ev.get("source_type") or ev.get("evidence_type"),
-                    "retrieved_at": ev.get("retrieved_at") or ev.get("timestamp"),
-                    "content_hash[:12]": content_hash[:12] if content_hash else "N/A",
-                    "source_reliability": round(float(ev.get("source_reliability", 0.0)), 4),
+                    "evidence_id": str(ev.get("evidence_id") or ev.get("id") or "—"),
+                    "source": value_label(ev.get("source") or ev.get("source_name")),
+                    "source_type": value_label(ev.get("source_type") or ev.get("evidence_type")),
+                    "retrieved_at": format_datetime(ev.get("retrieved_at") or ev.get("timestamp")),
+                    "content_hash[:12]": content_hash[:12] if content_hash else "—",
+                    "source_reliability": round(float(ev.get("source_reliability", 0.0)) * 100),
                 }
             )
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.dataframe(
+            rows,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "evidence_id": st.column_config.TextColumn(
+                    column_label("evidence_id"),
+                    help="Unique evidence reference code",
+                ),
+                "source": st.column_config.TextColumn(column_label("source")),
+                "source_type": st.column_config.TextColumn(column_label("source_type")),
+                "retrieved_at": st.column_config.TextColumn(column_label("retrieved_at")),
+                "content_hash[:12]": st.column_config.TextColumn(
+                    column_label("content_hash[:12]"),
+                    help=TOOLTIPS["content_hash[:12]"],
+                ),
+                "source_reliability": st.column_config.NumberColumn(
+                    column_label("source_reliability"),
+                    format="%.0f%%",
+                ),
+            },
+        )
     else:
         st.info("No inline evidence records stored on this trace.")
 
@@ -512,8 +555,8 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
         conflicts = trace.get("conflicts") or []
         if conflicts:
             for c in conflicts:
-                sev = str(c.get("severity") or "medium").upper()
-                desc = c.get("description") or c.get("reason") or str(c)
+                sev = value_label(str(c.get("severity") or "medium"))
+                desc = clean_display_text(c.get("description") or c.get("reason") or str(c))
                 st.warning(f"**[{sev}]** {desc}")
         else:
             st.success("No conflicts detected.")
@@ -523,20 +566,43 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
         missing = set(str(m) for m in (trace.get("missing_info") or []))
         for ev_type, _, label in REQUIRED_EVIDENCE_META:
             if ev_type in missing:
-                st.markdown(f"- ❌ **{label}** (`{ev_type}`) — *Missing*")
+                st.markdown(f"- ❌ **{label}** — *Missing*")
             else:
-                st.markdown(f"- ✅ {label} (`{ev_type}`)")
+                st.markdown(f"- ✅ {label}")
 
     # 4. Policy Checks
     st.markdown("#### Policy Checks")
     policy_checks = trace.get("policy_checks") or []
     if policy_checks:
-        st.dataframe(policy_checks, use_container_width=True, hide_index=True)
+        policy_rows = [
+            {
+                "policy_id": str(p.get("policy_id") or "—"),
+                "name": value_label(p.get("name")),
+                "rule_type": value_label(p.get("rule_type")),
+                "passed": "Passed" if p.get("passed") else "Failed",
+                "action_taken": value_label(p.get("action_taken")) if p.get("action_taken") else "None",
+                "details": clean_display_text(str(p.get("details") or "—")),
+            }
+            for p in policy_checks
+        ]
+        st.dataframe(
+            policy_rows,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "policy_id": st.column_config.TextColumn(column_label("policy_id")),
+                "name": st.column_config.TextColumn(column_label("name")),
+                "rule_type": st.column_config.TextColumn(column_label("rule_type")),
+                "passed": st.column_config.TextColumn(column_label("passed")),
+                "action_taken": st.column_config.TextColumn(column_label("action_taken")),
+                "details": st.column_config.TextColumn(column_label("details")),
+            },
+        )
     else:
         st.info("No policy checks recorded for this trace.")
 
     # 5. Confidence Breakdown Formula
-    st.markdown("#### Confidence Breakdown Formula")
+    st.markdown("#### Confidence Breakdown")
     u = trace.get("uncertainty") or {}
     ev_score = float(u.get("evidence_score", 0.0))
     c_pen = float(u.get("conflict_penalty", 0.0))
@@ -544,6 +610,13 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
     cal = float(u.get("calibration_factor", 1.0))
     final_c = float(u.get("final_confidence", 0.0))
     llm_s = float(u.get("llm_stated", 0.0))
+
+    cb1, cb2, cb3, cb4, cb5 = st.columns(5)
+    cb1.metric("Evidence Support", percent(ev_score))
+    cb2.metric("Conflict Penalty", percent(c_pen))
+    cb3.metric("Missing Info Penalty", percent(m_pen))
+    cb4.metric("Calibration Factor", percent(cal))
+    cb5.metric("Final Confidence", percent(final_c))
 
     st.code(
         f"final_confidence = clamp(evidence_score * (1 - conflict_penalty) * (1 - missing_penalty) * calibration_factor, 0, 1)\n"
@@ -560,6 +633,7 @@ def _render_audit_tab(repo: NirnayRepository) -> None:
         mime="application/json",
     )
     with st.expander("Raw JSON Trace"):
+        st.caption(f"Decision: {value_label(trace.get('decision'))}, Confidence: {percent(final_c)}")
         st.json(trace)
 
 
@@ -592,11 +666,11 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.metric("Case / Decision", f"{trace['case_id']} · {trace['decision']}")
+        st.metric("Case / Decision", f"{trace['case_id']} · {value_label(trace['decision'])}")
     with col2:
-        st.metric("Predicted Outcome", str(predicted or "N/A").upper())
+        st.metric("Predicted Outcome", value_label(predicted))
     with col3:
-        st.metric("Actual Outcome", str(actual).upper() if actual else "PENDING")
+        st.metric("Actual Outcome", value_label(actual) if actual else "Pending")
 
     if actual is None:
         st.info(
@@ -606,6 +680,7 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
         chosen_outcome = st.radio(
             "Actual Outcome",
             options=["defaulted", "repaid"],
+            format_func=value_label,
             horizontal=True,
         )
         if st.button("Record Actual Outcome", type="primary"):
@@ -616,16 +691,19 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
     else:
         matched = predicted == actual
         if matched:
-            st.success(f"Prediction matched actual outcome (`{actual}`).")
+            st.success(f"Prediction matched actual outcome ({value_label(actual)}).")
         else:
-            st.error(f"Prediction mismatch: predicted `{predicted}`, actual `{actual}`.")
+            st.error(
+                f"Prediction mismatch: predicted {value_label(predicted)}, actual {value_label(actual)}."
+            )
 
         attr = trace.get("error_attribution")
         if attr:
             st.markdown("#### Error Attribution")
-            category = attr.get("category") or ", ".join(attr.get("blamed_sources") or ["unspecified"])
-            explanation = attr.get("explanation") or attr.get("reason") or str(attr)
-            st.warning(f"**Category:** `{category}` — {explanation}")
+            raw_cat = attr.get("category") or ", ".join(attr.get("blamed_sources") or ["unforeseeable"])
+            category = value_label(raw_cat)
+            explanation = clean_display_text(attr.get("explanation") or attr.get("reason") or str(attr))
+            st.warning(f"**Category:** {category} — {explanation}")
 
     learning_res = st.session_state.get("last_learning_result")
     if learning_res and learning_res["trace"]["trace_id"] == selected_id:
@@ -634,20 +712,30 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
         b_after = float(learning_res["after_brier"])
         c1, c2 = st.columns(2)
         with c1:
-            st.metric("Brier Score (Before)", f"{b_before:.6f}")
+            st.metric(
+                "Calibration Error (Before)",
+                brier_percent(b_before),
+                help=TOOLTIPS["calibration_error"],
+            )
         with c2:
-            st.metric("Brier Score (After)", f"{b_after:.6f}", delta=f"{b_after - b_before:+.6f}", delta_color="inverse")
+            st.metric(
+                "Calibration Error (After)",
+                brier_percent(b_after),
+                delta=points(b_after - b_before),
+                delta_color="inverse",
+                help=TOOLTIPS["calibration_error"],
+            )
 
         updates = learning_res.get("source_updates") or []
         if updates:
             st.dataframe(
                 [
                     {
-                        "source_name": u["source_name"],
-                        "aligned": u["aligned"],
-                        "before_reliability": u["before_reliability"],
-                        "after_reliability": u["after_reliability"],
-                        "delta": round(float(u["after_reliability"]) - float(u["before_reliability"]), 6),
+                        "source_name": value_label(u["source_name"]),
+                        "aligned": "Yes" if u["aligned"] else "No",
+                        "before_reliability": round(float(u["before_reliability"]) * 100),
+                        "after_reliability": round(float(u["after_reliability"]) * 100),
+                        "delta": points(float(u["after_reliability"]) - float(u["before_reliability"])),
                         "alpha": u["alpha"],
                         "beta": u["beta"],
                     }
@@ -655,6 +743,19 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
                 ],
                 use_container_width=True,
                 hide_index=True,
+                column_config={
+                    "source_name": st.column_config.TextColumn(column_label("source_name")),
+                    "aligned": st.column_config.TextColumn(column_label("aligned")),
+                    "before_reliability": st.column_config.NumberColumn(
+                        column_label("before_reliability"), format="%.0f%%"
+                    ),
+                    "after_reliability": st.column_config.NumberColumn(
+                        column_label("after_reliability"), format="%.0f%%"
+                    ),
+                    "delta": st.column_config.TextColumn("Change"),
+                    "alpha": st.column_config.NumberColumn(column_label("alpha"), format="%.0f"),
+                    "beta": st.column_config.NumberColumn(column_label("beta"), format="%.0f"),
+                },
             )
     else:
         st.markdown("#### Current Source Reliability Priors")
@@ -662,16 +763,23 @@ def _render_outcome_tab(repo: NirnayRepository, pipeline: NirnayPipeline) -> Non
         st.dataframe(
             [
                 {
-                    "source_name": s["source_name"],
-                    "display_name": s["display_name"],
+                    "source_name": value_label(s["source_name"]),
                     "alpha": s["alpha"],
                     "beta": s["beta"],
-                    "reliability": s["reliability"],
+                    "reliability": round(float(s["reliability"]) * 100),
                 }
                 for s in sources
             ],
             use_container_width=True,
             hide_index=True,
+            column_config={
+                "source_name": st.column_config.TextColumn(column_label("source_name")),
+                "alpha": st.column_config.NumberColumn(column_label("alpha"), format="%.0f"),
+                "beta": st.column_config.NumberColumn(column_label("beta"), format="%.0f"),
+                "reliability": st.column_config.NumberColumn(
+                    column_label("reliability"), format="%.0f%%"
+                ),
+            },
         )
 
 
@@ -692,9 +800,13 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
     with k1:
         st.metric("Resolved Decisions", f"{total_resolved}")
     with k2:
-        st.metric("Overall Accuracy", f"{accuracy:.1%}")
+        st.metric("Overall Accuracy", percent(accuracy))
     with k3:
-        st.metric("Overall Brier Score", f"{brier:.4f}")
+        st.metric(
+            "Calibration Error",
+            brier_percent(brier),
+            help=TOOLTIPS["calibration_error"],
+        )
 
     col_left, col_right = st.columns(2)
 
@@ -716,18 +828,18 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
                     x=[float(b["avg_confidence"]) for b in non_empty],
                     y=[float(b["empirical_accuracy"]) for b in non_empty],
                     mode="lines+markers",
-                    name="Empirical Accuracy",
+                    name="Actual Accuracy",
                     line=dict(color=ACCENT_BLUE, width=2.5),
                     marker=dict(size=9),
-                    text=[f"{b['bin_label']} (n={b['sample_count']})" for b in non_empty],
+                    text=[f"{b['bin_label']} ({b['sample_count']} cases)" for b in non_empty],
                 )
             )
         cal_fig.update_layout(
-            title="Calibration Curve (Predicted vs Empirical)",
+            title="Calibration Curve (Predicted vs Actual)",
             xaxis_title="Predicted Confidence",
-            yaxis_title="Empirical Accuracy",
-            xaxis=dict(range=[0, 1]),
-            yaxis=dict(range=[0, 1]),
+            yaxis_title="Actual Accuracy",
+            xaxis=dict(range=[0, 1], tickformat=".0%"),
+            yaxis=dict(range=[0, 1], tickformat=".0%"),
             height=380,
             margin=dict(l=20, r=20, t=55, b=20),
         )
@@ -739,19 +851,23 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
         for row in history:
             by_source.setdefault(str(row["source_name"]), []).append(row)
         for src_name, items in sorted(by_source.items()):
+            ordered_items = sorted(items, key=lambda r: str(r.get("recorded_at") or ""))
             rel_fig.add_trace(
                 go.Scatter(
-                    x=[str(i["recorded_at"]) for i in items],
-                    y=[float(i["reliability"]) for i in items],
+                    x=[str(i["recorded_at"]) for i in ordered_items],
+                    y=[float(i["reliability"]) for i in ordered_items],
+                    text=[format_datetime(str(i["recorded_at"])) for i in ordered_items],
+                    hovertemplate="%{text}<br>Reliability: %{y:.0%}<extra>%{fullData.name}</extra>",
                     mode="lines+markers",
-                    name=src_name,
+                    name=value_label(src_name),
                 )
             )
         rel_fig.update_layout(
             title="Source Reliability Over Time",
-            xaxis_title="Recorded At",
-            yaxis_title="Beta Reliability",
-            yaxis=dict(range=[0, 1.05]),
+            xaxis_title="Recorded On",
+            yaxis_title="Reliability",
+            xaxis=dict(tickformat="%d %b %Y"),
+            yaxis=dict(range=[0, 1.05], tickformat=".0%"),
             height=380,
             margin=dict(l=20, r=20, t=55, b=20),
         )
@@ -770,15 +886,16 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
                 x=brier_x,
                 y=brier_y,
                 mode="lines+markers",
-                name="Cumulative Brier Score",
+                name="Cumulative Calibration Error",
                 line=dict(color=ACCENT_BLUE, width=2.5),
                 marker=dict(size=7),
             )
         )
     brier_fig.update_layout(
-        title="Brier Score Trend (Cumulative)",
+        title="Calibration Error Trend (Cumulative)",
         xaxis_title="Resolved Decisions (Chronological)",
-        yaxis_title="Cumulative Brier Score",
+        yaxis_title="Calibration Error",
+        yaxis=dict(tickformat=".0%"),
         height=340,
         margin=dict(l=20, r=20, t=55, b=20),
     )
@@ -786,7 +903,34 @@ def _render_dashboard_tab(repo: NirnayRepository) -> None:
 
     st.markdown("#### Calibration Bins")
     if bins:
-        st.dataframe(bins, use_container_width=True, hide_index=True)
+        bin_rows = [
+            {
+                "bin_label": f"{percent(b.get('bin_low'))}–{percent(b.get('bin_high'))}",
+                "sample_count": int(b.get("sample_count", 0)),
+                "avg_confidence": round(float(b.get("avg_confidence", 0.0)) * 100),
+                "empirical_accuracy": round(float(b.get("empirical_accuracy", 0.0)) * 100),
+                "calibration_factor": round(float(b.get("calibration_factor", 1.0)) * 100),
+            }
+            for b in bins
+        ]
+        st.dataframe(
+            bin_rows,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "bin_label": st.column_config.TextColumn(column_label("bin_label")),
+                "sample_count": st.column_config.NumberColumn(column_label("sample_count"), format="%.0f"),
+                "avg_confidence": st.column_config.NumberColumn(
+                    column_label("avg_confidence"), format="%.0f%%"
+                ),
+                "empirical_accuracy": st.column_config.NumberColumn(
+                    column_label("empirical_accuracy"), format="%.0f%%"
+                ),
+                "calibration_factor": st.column_config.NumberColumn(
+                    column_label("calibration_factor"), format="%.0f%%"
+                ),
+            },
+        )
 
 
 def main() -> None:
@@ -801,7 +945,7 @@ def main() -> None:
     repo = ensure_seeded_database(settings.db_path)
     pipeline = NirnayPipeline(repo=repo, settings=settings)
 
-    _render_sidebar(pipeline)
+    _render_sidebar(pipeline, repo)
 
     st.markdown(
         f"<h1 style='margin-bottom:0.2rem;'>Nirnay <span style='color:{ACCENT_BLUE};'>"

@@ -58,30 +58,30 @@ flowchart TD
 
 ## 2-Minute Demo Script (Cases A → E)
 
-1. **CASE-A — Clean Approval (`Rohan Kulkarni`, `₹12,00,000`, Home Renovation)**
-   - In the **Decide** tab, select `CASE-A` and click **Run Decision**.
-   - **Observe:** CIBIL `782`, DTI `0.22`, stated income (`₹18,00,000`) aligns with bank inflows (`₹17,80,000`) and ITR (`₹17,95,000`). Result is **APPROVE** with high calibrated confidence.
-   - Switch to **Audit Trail** to inspect SHA-256 provenance hashes, the interactive **Evidence & Policy Graph**, and the downloadable JSON trace.
+1. **Case A — Clean Approve (`Rohan Kulkarni`, `₹12,00,000`, Home Renovation)**
+   - In the **Decide** tab, select **Case A** and click **Run Decision**.
+   - **Observe:** CIBIL `782`, DTI `22%`, stated income (`₹18,00,000`) aligns with bank inflows (`₹17,80,000`) and ITR (`₹17,95,000`). Result is **Approve** with high calibrated confidence (`~79%`).
+   - Switch to **Audit Trail** to inspect the provenance table (`Evidence ID | Source | Evidence Type | Retrieved On | Fingerprint | Reliability`), the interactive **Evidence & Policy Graph**, and the downloadable JSON trace.
 
-2. **CASE-B — Income Contradiction Escalation (`Priya Nair`, `₹14,00,000`, Business Expansion)**
-   - In **Decide**, select `CASE-B` and click **Run Decision**.
+2. **Case B — Conflicting Evidence (`Priya Nair`, `₹14,00,000`, Business Expansion)**
+   - In **Decide**, select **Case B** and click **Run Decision**.
    - **Observe:** Stated income is `₹14,00,000`, but bank inflows (`₹6,20,000`) and ITR (`₹6,40,000`) show a >25% discrepancy.
-   - **Result:** Triggers `POL-004` (`income_conflict`) and conflict penalty → **ESCALATE_TO_HUMAN**. Open **Audit Trail** → **Detected Conflicts** to see the flagged contradiction.
+   - **Result:** Triggers Income Consistency Check (`POL-004`) and conflict penalty → **Escalate to Human**. Open **Audit Trail** → **Detected Conflicts** to see the flagged contradiction.
 
-3. **CASE-C — Missing Evidence Escalation (`Vikram Deshmukh`, `₹8,00,000`, Education Loan)**
-   - In **Decide**, select `CASE-C` and click **Run Decision**.
-   - **Observe:** `income_proof` (ITR / Form-16) is absent.
-   - **Result:** Missing-info detector penalizes confidence and forces **ESCALATE_TO_HUMAN**. Open **Audit Trail** → **Missing Information Checklist** to see `❌ income_proof — Missing`.
+3. **Case C — Missing Information (`Vikram Deshmukh`, `₹8,00,000`, Education Loan)**
+   - In **Decide**, select **Case C** and click **Run Decision**.
+   - **Observe:** **Income Proof (ITR / Form-16)** is absent.
+   - **Result:** Missing-info detector penalizes confidence and forces **Escalate to Human**. Open **Audit Trail** → **Missing Information Checklist** to see `❌ Income Proof (ITR / Form-16) — Missing`.
 
-4. **CASE-D — Hard Policy Fraud Override (`Siddharth Verma`, `₹18,00,000`, Equipment Purchase)**
-   - In **Decide**, select `CASE-D` and click **Run Decision**.
-   - **Observe:** Strong financials (CIBIL `690`, `₹22,00,000` income), but `fraud_watchlist` is flagged (`2` hits: *"PAN linked to shell entity alert"*).
-   - **Result:** Deterministic policy `POL-003` overrides LLM reasoning → **REJECT**.
+4. **Case D — Hard Policy Block (`Siddharth Verma`, `₹18,00,000`, Equipment Purchase)**
+   - In **Decide**, select **Case D** and click **Run Decision**.
+   - **Observe:** Strong financials (CIBIL `690`, `₹22,00,000` income), but **Fraud Watchlist** is flagged (`2` hits: *"PAN linked to shell entity alert"*).
+   - **Result:** Deterministic policy `POL-003` overrides AI reasoning → **Reject**.
 
-5. **CASE-E — Outcome Feedback & Calibration (`Ananya Sharma`, `₹10,00,000`, Working Capital)**
-   - `CASE-E` is pre-seeded with a pending trace (`TRACE-CASE-E-SEED`, decision `APPROVE`, predicted `repaid`).
-   - Open **Outcome & Learning**, select `TRACE-CASE-E-SEED`, choose `defaulted`, and click **Record Actual Outcome**.
-   - **Observe:** **Error Attribution** diagnoses the mismatch, **Before / After Learning Delta** updates the Brier score and source Beta priors, and the **Dashboard** tab reflects the updated calibration bins and reliability charts.
+5. **Case E — Outcome Feedback & Calibration (`Ananya Sharma`, `₹10,00,000`, Working Capital)**
+   - Case E is pre-seeded with a pending trace (`TRACE-CASE-E-SEED`, decision **Approve**, predicted **Repaid**).
+   - Open **Outcome & Learning**, select `TRACE-CASE-E-SEED`, choose **Defaulted**, and click **Record Actual Outcome** (or click **Simulate Outcomes** in the sidebar).
+   - **Observe:** **Error Attribution** diagnoses **Overconfidence**, **Before / After Learning Delta** updates **Calibration Error** (in `%` / `pts`) and source **Reliability** percentages, and the **Dashboard** tab reflects the updated calibration curve, reliability chart, and calibration error trend.
 
 ---
 
