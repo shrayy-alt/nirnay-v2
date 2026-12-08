@@ -173,3 +173,50 @@ def test_recent_decisions_search_filtering(tmp_path: Path) -> None:
 
     no_match = load_dashboard_metrics(repo, search_query="__nonexistent_applicant_xyz__")
     assert no_match["recent_decisions"] == []
+
+
+def test_recruitment_domain_metrics_and_override_rate(tmp_path: Path) -> None:
+    db_path = tmp_path / "rec_metrics.db"
+    seed_database(str(db_path))
+    repo = NirnayRepository(str(db_path))
+
+    rec_metrics = load_dashboard_metrics(repo, window="All", domain="recruitment")
+    kpis = rec_metrics["kpis"]
+
+    assert kpis["decisions_audited"] >= 120
+    assert 0.0 < kpis["average_confidence"] <= 1.0
+    assert 0.0 < kpis["prediction_accuracy"] <= 1.0
+    assert 0.0 <= kpis["override_rate"] <= 1.0
+    assert kpis["override_count"] >= 1
+    assert kpis["auto_resolved_count"] + kpis["escalated_count"] == kpis["decisions_audited"]
+
+    # Recruitment evidence sources (7 sources)
+    assert len(rec_metrics["evidence_sources"]) == 7
+    rec_source_names = {s["source_name"] for s in rec_metrics["evidence_sources"]}
+    assert "coding_test" in rec_source_names
+    assert "resume" in rec_source_names
+
+    # Recent decisions include job_id and overall_match
+    assert len(rec_metrics["recent_decisions"]) >= 1
+    first = rec_metrics["recent_decisions"][0]
+    assert "job_id" in first
+    assert "overall_match" in first
+
+    # Record an override on REC-G's seeded trace and verify override_count increases
+    before_overrides = kpis["override_count"]
+    from src.engine.pipeline import NirnayPipeline
+    from src.config import load_settings
+
+    pipeline = NirnayPipeline(repo=repo, settings=load_settings())
+    trace_g = repo.get_latest_trace_for_case("REC-G")
+    assert trace_g is not None
+    pipeline.record_human_review(
+        trace_id=trace_g["trace_id"],
+        reviewer="Lead Recruiter",
+        action="overridden",
+        reason="Candidate failed cultural & system design follow-up.",
+    )
+
+    after_metrics = load_dashboard_metrics(repo, window="All", domain="recruitment")
+    assert after_metrics["kpis"]["override_count"] == before_overrides + 1
+    assert after_metrics["kpis"]["override_rate"] > kpis["override_rate"]

@@ -1,4 +1,4 @@
-"""Reusable FinFlow-inspired card, chart, and SVG visual primitives for TrustChain AI."""
+"""Reusable FinFlow-inspired card, chart, and SVG visual primitives for Nirnay."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ _DECISION_TONES: dict[str, str] = {
     "APPROVE": "green",
     "REJECT": "red",
     "ESCALATE_TO_HUMAN": "amber",
+    "RECOMMENDED": "green",
+    "NOT_RECOMMENDED": "red",
+    "NEEDS_REVIEW": "amber",
 }
 
 
@@ -393,10 +396,23 @@ def list_row(
     decision_label: str,
     confidence_pct: str,
     relative_time_str: str,
+    subtitle_extra: str | None = None,
+    match_pct: str | None = None,
 ) -> str:
     """Return clean HTML row for Recent Decisions."""
     tone = _DECISION_TONES.get(decision, "neutral")
     decision_badge = badge(decision_label, tone=tone)
+    sub_parts = [_esc(case_id)]
+    if subtitle_extra:
+        sub_parts.append(_esc(subtitle_extra))
+    sub_parts.append(_esc(relative_time_str))
+    sub_line = " · ".join(sub_parts)
+    match_html = (
+        f'<span style="font-size:0.8rem;font-weight:600;color:{TOKENS["muted"]};">'
+        f"{_esc(match_pct)}</span>"
+        if match_pct
+        else ""
+    )
     return (
         f'<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;'
         f'padding:10px 0;border-bottom:1px solid rgba(17,24,39,0.06);">'
@@ -404,9 +420,10 @@ def list_row(
         f'<div style="font-size:0.9rem;font-weight:600;color:{TOKENS["ink"]};">'
         f"{_esc(applicant_name)}</div>"
         f'<div style="font-size:0.76rem;color:{TOKENS["muted"]};">'
-        f"{_esc(case_id)} · {_esc(relative_time_str)}</div>"
+        f"{sub_line}</div>"
         f"</div>"
         f'<div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">'
+        f"{match_html}"
         f"{decision_badge}"
         f'<span style="font-size:0.88rem;font-weight:700;color:{TOKENS["ink"]};'
         f'min-width:38px;text-align:right;">{_esc(confidence_pct)}</span>'

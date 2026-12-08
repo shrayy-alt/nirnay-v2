@@ -1,4 +1,4 @@
-"""Smoke and display-label scan tests for the 5-page TrustChain AI Streamlit UI in app.py."""
+"""Smoke and display-label scan tests for the multi-domain Nirnay Streamlit UI in app.py."""
 
 from __future__ import annotations
 
@@ -17,8 +17,18 @@ EXPECTED_PAGES = [
     "Settings",
 ]
 
+EXPECTED_RECRUITMENT_PAGES = [
+    "Dashboard",
+    "New Screening",
+    "Candidate Ranking",
+    "Audit Trail",
+    "Decision Review",
+    "Outcomes & Learning",
+    "Settings",
+]
+
 _SNAKE_CASE_RE = re.compile(r"\b[a-z]+_[a-z0-9_]+\b")
-_RAW_DECISION_RE = re.compile(r"\bESCALATE_TO_HUMAN\b")
+_RAW_DECISION_RE = re.compile(r"\b(?:ESCALATE_TO_HUMAN|NOT_RECOMMENDED|NEEDS_REVIEW)\b")
 _RAW_DECIMAL_SCORE_RE = re.compile(r"(?<!\d)0\.\d{2,4}(?!\d)")
 _STYLE_BLOCK_RE = re.compile(r"<style[^>]*>.*?</style>", re.DOTALL | re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -76,3 +86,24 @@ def test_rendered_ui_has_no_raw_snake_case_or_decimal_scores() -> None:
         at.run(timeout=30)
         assert not at.exception, f"Page {page!r} raised exception: {at.exception}"
         _assert_no_raw_tokens(at, page)
+
+
+def test_recruitment_domain_boots_cleanly_and_passes_label_scan() -> None:
+    """Switching to Recruitment renders all 7 pages cleanly with zero raw tokens."""
+    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at.run(timeout=30)
+    assert not at.exception, f"App raised exception on boot: {at.exception}"
+
+    assert len(at.sidebar.selectbox) >= 1
+    at.sidebar.selectbox[0].set_value("Recruitment")
+    at.run(timeout=30)
+    assert not at.exception, f"Switching to Recruitment raised exception: {at.exception}"
+
+    nav_radio = at.sidebar.radio[0]
+    assert list(nav_radio.options) == EXPECTED_RECRUITMENT_PAGES
+
+    for page in EXPECTED_RECRUITMENT_PAGES:
+        at.sidebar.radio[0].set_value(page)
+        at.run(timeout=30)
+        assert not at.exception, f"[Recruitment] Page {page!r} raised exception: {at.exception}"
+        _assert_no_raw_tokens(at, f"Recruitment/{page}")

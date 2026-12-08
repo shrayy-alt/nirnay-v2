@@ -1,4 +1,4 @@
-"""TrustChain AI (Nirnay) — FinFlow-Styled Auditable Underwriting & Outcome Learning UI."""
+"""Nirnay — Auditable Decision Engine (Loan Approval & Recruitment Screening)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,14 @@ from ui.components import (
 from ui.format import brier_percent, format_datetime, percent, points
 from ui.labels import TOOLTIPS, clean_display_text, column_label, value_label
 from ui.metrics import load_dashboard_metrics
+from ui.recruitment_pages import (
+    RECRUITMENT_NAV_PAGES,
+    render_candidate_ranking,
+    render_decision_review,
+    render_new_screening,
+    render_recruitment_audit_trail,
+    render_recruitment_dashboard,
+)
 from ui.theme import TOKENS, get_greeting, inject_theme
 
 NAV_PAGES: tuple[str, ...] = (
@@ -38,6 +46,12 @@ NAV_PAGES: tuple[str, ...] = (
     "Outcomes & Learning",
     "Settings",
 )
+
+DOMAIN_LABEL_TO_ID: dict[str, str] = {
+    "Loan Approval": "loans",
+    "Recruitment": "recruitment",
+}
+DOMAIN_ID_TO_LABEL: dict[str, str] = {v: k for k, v in DOMAIN_LABEL_TO_ID.items()}
 
 DEMO_CASE_LABELS: dict[str, str] = {
     "CASE-A": "Case A — Clean Approve (Rohan Kulkarni · ₹12,00,000)",
@@ -92,9 +106,14 @@ def ensure_seeded_database(db_path: str) -> NirnayRepository:
     return repo
 
 
-def _list_all_traces(repo: NirnayRepository) -> list[dict[str, Any]]:
-    """Return pending traces followed by resolved traces."""
-    return [*repo.list_pending_decisions(), *repo.list_resolved_decisions()]
+def _list_all_traces(
+    repo: NirnayRepository, domain: str = "loans"
+) -> list[dict[str, Any]]:
+    """Return pending traces followed by resolved traces for a domain."""
+    return [
+        *repo.list_pending_decisions(domain=domain),
+        *repo.list_resolved_decisions(domain=domain),
+    ]
 
 
 def _decision_tone(decision: str) -> str:
@@ -135,7 +154,8 @@ def _page_header(title: str, subtitle: str) -> None:
 
 
 def _navigate_to(page: str) -> None:
-    if page in NAV_PAGES:
+    allowed = (*NAV_PAGES, *RECRUITMENT_NAV_PAGES)
+    if page in allowed:
         st.session_state["pending_nav_page"] = page
         st.rerun()
 
@@ -334,37 +354,86 @@ def _build_evidence_graph_figure(evidence_graph: dict[str, Any]) -> go.Figure:
     return fig
 
 
-def _render_sidebar(pipeline: NirnayPipeline, user_name: str) -> str:
-    """Render the 240px white FinFlow-styled sidebar and return the active page."""
+def _render_sidebar(
+    pipeline: NirnayPipeline,
+    user_name: str,
+    default_domain: str = "loans",
+) -> tuple[str, str]:
+    """Render the 240px white FinFlow-styled sidebar and return (active_domain, active_page)."""
+    default_label = DOMAIN_ID_TO_LABEL.get(default_domain, "Loan Approval")
+    st.session_state.setdefault("active_domain_label", default_label)
     st.session_state.setdefault("nav_page", "Dashboard")
 
     with st.sidebar:
         st.markdown(
-            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:18px;">'
+            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">'
             f'<div style="width:36px;height:36px;border-radius:11px;background:{TOKENS["accent"]};'
             f'display:flex;align-items:center;justify-content:center;color:#FFFFFF;'
-            f'font-weight:800;font-size:1.05rem;box-shadow:0 4px 12px rgba(245,138,7,0.28);">T</div>'
+            f'font-weight:800;font-size:1.05rem;box-shadow:0 4px 12px rgba(245,138,7,0.28);">N</div>'
             f"<div>"
-            f'<div style="font-size:1.08rem;font-weight:800;color:{TOKENS["ink"]};line-height:1.1;">TrustChain</div>'
-            f'<div style="font-size:0.72rem;color:{TOKENS["muted"]};font-weight:500;">Auditable AI</div>'
+            f'<div style="font-size:1.08rem;font-weight:800;color:{TOKENS["ink"]};line-height:1.1;">Nirnay</div>'
+            f'<div style="font-size:0.72rem;color:{TOKENS["muted"]};font-weight:500;">Auditable Decision Engine</div>'
             f"</div></div>",
             unsafe_allow_html=True,
         )
 
-        st.markdown(
-            """<style>
-            section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(1) p::before { content: "🏠  "; }
-            section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(2) p::before { content: "✨  "; }
-            section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(3) p::before { content: "🔍  "; }
-            section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(4) p::before { content: "📈  "; }
-            section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(5) p::before { content: "⚙️  "; }
-            </style>""",
-            unsafe_allow_html=True,
+        selected_domain_label = st.selectbox(
+            "Domain",
+            options=list(DOMAIN_LABEL_TO_ID.keys()),
+            key="active_domain_label",
+            label_visibility="collapsed",
         )
+        active_domain = DOMAIN_LABEL_TO_ID.get(str(selected_domain_label), "loans")
+        prev_domain = st.session_state.get("_prev_active_domain")
+        if prev_domain is not None and prev_domain != active_domain:
+            for key in (
+                "active_trace_id",
+                "audit_trace_select",
+                "outcome_trace_select",
+                "learning_trace_id",
+                "last_learning_result",
+                "fairness_check_result",
+            ):
+                st.session_state.pop(key, None)
+            st.session_state["nav_page"] = "Dashboard"
+        st.session_state["_prev_active_domain"] = active_domain
+
+        nav_options = (
+            list(RECRUITMENT_NAV_PAGES)
+            if active_domain == "recruitment"
+            else list(NAV_PAGES)
+        )
+        if st.session_state.get("nav_page") not in nav_options:
+            st.session_state["nav_page"] = "Dashboard"
+
+        if active_domain == "recruitment":
+            st.markdown(
+                """<style>
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(1) p::before { content: "🏠  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(2) p::before { content: "✨  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(3) p::before { content: "🏆  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(4) p::before { content: "🔍  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(5) p::before { content: "📋  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(6) p::before { content: "📈  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(7) p::before { content: "⚙️  "; }
+                </style>""",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                """<style>
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(1) p::before { content: "🏠  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(2) p::before { content: "✨  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(3) p::before { content: "🔍  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(4) p::before { content: "📈  "; }
+                section[data-testid="stSidebar"] div[role="radiogroup"] label:nth-of-type(5) p::before { content: "⚙️  "; }
+                </style>""",
+                unsafe_allow_html=True,
+            )
 
         selected_page = st.radio(
             "Navigation",
-            options=list(NAV_PAGES),
+            options=nav_options,
             key="nav_page",
             label_visibility="collapsed",
         )
@@ -393,6 +462,7 @@ def _render_sidebar(pipeline: NirnayPipeline, user_name: str) -> str:
         )
 
         initials = _user_initials(user_name)
+        role_label = "Talent & Audit Lead" if active_domain == "recruitment" else "Underwriting Analyst"
         st.markdown(
             f'<div style="margin-top:26px;padding-top:14px;border-top:1px solid rgba(17,24,39,0.08);'
             f'display:flex;align-items:center;gap:10px;">'
@@ -402,12 +472,12 @@ def _render_sidebar(pipeline: NirnayPipeline, user_name: str) -> str:
             f'<div style="min-width:0;">'
             f'<div style="font-size:0.86rem;font-weight:700;color:{TOKENS["ink"]};'
             f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(user_name)}</div>'
-            f'<div style="font-size:0.73rem;color:{TOKENS["muted"]};">Underwriting Analyst</div>'
+            f'<div style="font-size:0.73rem;color:{TOKENS["muted"]};">{html.escape(role_label)}</div>'
             f"</div></div>",
             unsafe_allow_html=True,
         )
 
-    return str(selected_page)
+    return active_domain, str(selected_page)
 
 
 def _render_dashboard_page(
@@ -1054,19 +1124,24 @@ def _render_audit_trail_page(repo: NirnayRepository) -> None:
             st.json(trace)
 
 
-def _render_outcomes_page(repo: NirnayRepository, pipeline: NirnayPipeline) -> None:
+def _render_outcomes_page(
+    repo: NirnayRepository,
+    pipeline: NirnayPipeline,
+    domain: str = "loans",
+) -> None:
     """Render Page 4: Outcome resolution, error attribution, and Beta/Brier deltas."""
     _page_header(
         "Outcomes & Learning",
         "Record actual outcomes, inspect error attribution, and track Bayesian reliability updates.",
     )
-    traces = _list_all_traces(repo)
+    traces = _list_all_traces(repo, domain=domain)
     if not traces:
-        st.info("No decision traces found. Run a decision in New Decision first.")
+        st.info("No decision traces found. Run a decision first.")
         return
 
     trace_ids = [str(t["trace_id"]) for t in traces]
-    preferred = st.session_state.get("learning_trace_id") or "TRACE-CASE-E-SEED"
+    default_seed = "TRACE-REC-F-SEED" if domain == "recruitment" else "TRACE-CASE-E-SEED"
+    preferred = st.session_state.get("learning_trace_id") or default_seed
     fallback_id = preferred if preferred in trace_ids else trace_ids[0]
     if st.session_state.get("outcome_trace_select") not in trace_ids:
         st.session_state["outcome_trace_select"] = fallback_id
@@ -1081,7 +1156,7 @@ def _render_outcomes_page(repo: NirnayRepository, pipeline: NirnayPipeline) -> N
             )
         with sim_col:
             if st.button("Simulate Pending Outcomes", use_container_width=True):
-                results = pipeline.simulate_pending_outcomes()
+                results = pipeline.simulate_pending_outcomes(domain=domain)
                 st.session_state["last_simulation_results"] = results
                 if results:
                     st.session_state["last_learning_result"] = results[-1]
@@ -1139,9 +1214,14 @@ def _render_outcomes_page(repo: NirnayRepository, pipeline: NirnayPipeline) -> N
                 "This trace is pending outcome resolution. Record an actual outcome below "
                 "or click Simulate Pending Outcomes."
             )
+            outcome_options = (
+                ["strong", "meets", "below", "left_early"]
+                if domain == "recruitment"
+                else ["defaulted", "repaid"]
+            )
             chosen_outcome = st.radio(
                 "Actual Outcome",
-                options=["defaulted", "repaid"],
+                options=outcome_options,
                 format_func=value_label,
                 horizontal=True,
             )
@@ -1221,7 +1301,7 @@ def _render_outcomes_page(repo: NirnayRepository, pipeline: NirnayPipeline) -> N
                 )
         else:
             st.markdown("#### Current Source Reliability Priors")
-            sources = list(repo.get_sources().values())
+            sources = list(repo.get_sources(domain=domain).values())
             if sources:
                 st.dataframe(
                     [
@@ -1296,15 +1376,19 @@ def _render_settings_page(
     with st.container(border=True):
         st.markdown("#### Runtime Configuration")
         display_tz = os.getenv("DISPLAY_TIMEZONE", "Asia/Kolkata") or "Asia/Kolkata"
-        r1, r2, r3 = st.columns(3)
+        r1, r2, r3, r4 = st.columns(4)
         r1.metric("Display Timezone", display_tz)
         r2.metric("Confidence Threshold", percent(settings.confidence_threshold))
         r3.metric("LLM Timeout", f"{settings.llm_timeout_seconds:.0f}s")
+        r4.metric("Default Domain", value_label(settings.default_domain))
         st.caption("Fallback chain: Claude → Gemini → Offline. API keys are never displayed in the UI.")
 
     with st.container(border=True):
         st.markdown("#### Demo Database Controls")
-        st.caption("Reset and reseed the SQLite database with Cases A–E and historical calibration traces.")
+        st.caption(
+            "Reset and reseed the SQLite database with Loan Cases A–E, Recruitment Cases A–J, "
+            "and historical calibration traces."
+        )
         if st.button("Reseed Mock Database", type="primary"):
             seed_database(settings.db_path, reset=True)
             for key in (
@@ -1315,6 +1399,8 @@ def _render_settings_page(
                 "last_learning_result",
                 "last_simulation_results",
                 "dashboard_case_id",
+                "rec_dashboard_case_id",
+                "fairness_check_result",
             ):
                 st.session_state.pop(key, None)
             st.success("Database reseeded with demo cases and historical calibration data.")
@@ -1322,9 +1408,9 @@ def _render_settings_page(
 
 
 def main() -> None:
-    """Entrypoint for the TrustChain AI Streamlit application."""
+    """Entrypoint for the Nirnay Streamlit application."""
     st.set_page_config(
-        page_title="TrustChain AI — Auditable Underwriting",
+        page_title="Nirnay — Auditable Decision Engine",
         page_icon="🛡️",
         layout="wide",
         initial_sidebar_state="expanded",
@@ -1339,18 +1425,44 @@ def main() -> None:
     pipeline = NirnayPipeline(repo=repo, settings=settings)
     user_name = os.getenv("DEMO_USER_NAME", "Analyst") or "Analyst"
 
-    page = _render_sidebar(pipeline, user_name)
+    active_domain, page = _render_sidebar(
+        pipeline,
+        user_name,
+        default_domain=settings.default_domain,
+    )
 
-    if page == "Dashboard":
-        _render_dashboard_page(repo, pipeline, user_name)
-    elif page == "New Decision":
-        _render_new_decision_page(repo, pipeline)
-    elif page == "Audit Trail":
-        _render_audit_trail_page(repo)
-    elif page == "Outcomes & Learning":
-        _render_outcomes_page(repo, pipeline)
-    elif page == "Settings":
-        _render_settings_page(settings, pipeline)
+    if active_domain == "recruitment":
+        if page == "Dashboard":
+            render_recruitment_dashboard(
+                repo,
+                pipeline,
+                user_name,
+                _navigate_to,
+                _build_confidence_vs_reality_figure,
+            )
+        elif page == "New Screening":
+            render_new_screening(repo, pipeline, settings, _navigate_to)
+        elif page == "Candidate Ranking":
+            render_candidate_ranking(repo, pipeline, _navigate_to)
+        elif page == "Audit Trail":
+            render_recruitment_audit_trail(repo, pipeline, _build_evidence_graph_figure)
+        elif page == "Decision Review":
+            render_decision_review(repo, pipeline)
+        elif page == "Outcomes & Learning":
+            _render_outcomes_page(repo, pipeline, domain="recruitment")
+        elif page == "Settings":
+            _render_settings_page(settings, pipeline)
+    else:
+        if page == "Dashboard":
+            _render_dashboard_page(repo, pipeline, user_name)
+        elif page == "New Decision":
+            _render_new_decision_page(repo, pipeline)
+        elif page == "Audit Trail":
+            _render_audit_trail_page(repo)
+        elif page == "Outcomes & Learning":
+            _render_outcomes_page(repo, pipeline, domain="loans")
+        elif page == "Settings":
+            _render_settings_page(settings, pipeline)
 
 
 if __name__ == "__main__":

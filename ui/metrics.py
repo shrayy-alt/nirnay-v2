@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Any
 
 from src.db.repository import NirnayRepository
-from src.engine.attribution import attribute_error
+from src.domains import get_domain_pack
 from src.engine.learning import compute_brier_score, safe_float
 from ui.format import brier_percent, relative_time
 from ui.labels import value_label
@@ -65,26 +65,49 @@ def _chunk_evenly(items: list[dict[str, Any]], max_chunks: int) -> list[list[dic
     return chunks
 
 
+def _is_overridden(trace: dict[str, Any], overridden_trace_ids: set[str]) -> bool:
+    trace_id = str(trace.get("trace_id") or "")
+    if trace_id in overridden_trace_ids:
+        return True
+    hr = trace.get("human_review")
+    if isinstance(hr, dict):
+        return hr.get("action") == "overridden" or hr.get("status") == "overridden"
+    return False
+
+
 def _build_kpis(
     all_traces: list[dict[str, Any]],
     resolved: list[dict[str, Any]],
+    domain: str = "loans",
+    overridden_trace_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     ordered_all = _chronological(all_traces)
     ordered_resolved = _chronological(resolved)
+    overridden_ids = overridden_trace_ids or set()
+
+    auto_decisions = (
+        ("RECOMMENDED", "NOT_RECOMMENDED")
+        if domain == "recruitment"
+        else ("APPROVE", "REJECT")
+    )
 
     decisions_audited = len(ordered_all)
     if decisions_audited > 0:
         avg_conf = sum(_trace_confidence(t) for t in ordered_all) / decisions_audited
-        auto_count = sum(1 for t in ordered_all if t.get("decision") in ("APPROVE", "REJECT"))
+        auto_count = sum(1 for t in ordered_all if t.get("decision") in auto_decisions)
         esc_count = decisions_audited - auto_count
         auto_share = auto_count / decisions_audited
         esc_share = esc_count / decisions_audited
+        override_count = sum(1 for t in ordered_all if _is_overridden(t, overridden_ids))
+        override_rate = override_count / decisions_audited
     else:
         avg_conf = 0.0
         auto_count = 0
         esc_count = 0
         auto_share = 0.0
         esc_share = 0.0
+        override_count = 0
+        override_rate = 0.0
 
     if decisions_audited >= 2:
         mid = decisions_audited // 2
@@ -132,6 +155,8 @@ def _build_kpis(
         "calibration_error": brier_after,
         "calibration_error_before": brier_before,
         "calibration_error_note": brier_note,
+        "override_rate": round(override_rate, 4),
+        "override_count": override_count,
     }
 
 
@@ -172,10 +197,12 @@ def _build_audit_checklist(
     repo: NirnayRepository,
     case_map: dict[str, dict[str, Any]],
     selected_case_id: str | None,
+    domain: str = "loans",
 ) -> dict[str, Any]:
     target_case_id = selected_case_id
     if not target_case_id and case_map:
-        target_case_id = "CASE-E" if "CASE-E" in case_map else next(iter(case_map))
+        preferred = "CASE-E" if domain == "loans" else "REC-A"
+        target_case_id = preferred if preferred in case_map else next(iter(case_map))
 
     if not target_case_id:
         return {
@@ -227,7 +254,11 @@ def _build_audit_checklist(
     }
 
 
-def _build_error_attribution_donut(resolved: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_error_attribution_donut(
+    resolved: list[dict[str, Any]],
+    domain: str = "loans",
+) -> dict[str, Any]:
+    pack = get_domain_pack(domain)
     counts: Counter[str] = Counter()
     for trace in resolved:
         attr = trace.get("error_attribution")
@@ -235,7 +266,7 @@ def _build_error_attribution_donut(resolved: list[dict[str, Any]]) -> dict[str, 
             predicted = trace.get("predicted_outcome")
             actual = trace.get("actual_outcome")
             if predicted is not None and actual is not None and predicted != actual:
-                attr = attribute_error(trace, str(actual))
+                attr = pack.attribute_error(trace, str(actual))
         if isinstance(attr, dict) and attr.get("category"):
             counts[str(attr["category"])] += 1
 
@@ -259,8 +290,11 @@ def _build_error_attribution_donut(resolved: list[dict[str, Any]]) -> dict[str, 
     }
 
 
-def _build_evidence_sources(repo: NirnayRepository) -> list[dict[str, Any]]:
-    sources = repo.get_sources()
+def _build_evidence_sources(
+    repo: NirnayRepository,
+    domain: str = "loans",
+) -> list[dict[str, Any]]:
+    sources = repo.get_sources(domain=domain)
     return [
         {
             "source_name": src["source_name"],
@@ -282,10 +316,15 @@ def _build_recent_decisions(
     rows: list[dict[str, Any]] = []
     for trace in _most_recent_first(all_traces):
         case_id = str(trace.get("case_id") or "")
-        applicant_name = str(
-            (case_map.get(case_id) or {}).get("applicant_name") or case_id
-        )
-        if query and query not in case_id.lower() and query not in applicant_name.lower():
+        case_info = case_map.get(case_id) or {}
+        applicant_name = str(case_info.get("applicant_name") or case_id)
+        job_id = trace.get("job_id") or case_info.get("job_id")
+        if (
+            query
+            and query not in case_id.lower()
+            and query not in applicant_name.lower()
+            and query not in str(job_id or "").lower()
+        ):
             continue
         decision = str(trace.get("decision") or "")
         timestamp = str(trace.get("timestamp") or "")
@@ -294,6 +333,8 @@ def _build_recent_decisions(
                 "trace_id": str(trace.get("trace_id") or ""),
                 "case_id": case_id,
                 "applicant_name": applicant_name,
+                "job_id": job_id,
+                "overall_match": trace.get("overall_match"),
                 "decision": decision,
                 "decision_label": value_label(decision),
                 "confidence": round(_trace_confidence(trace), 4),
@@ -311,19 +352,32 @@ def load_dashboard_metrics(
     window: str = "All",
     search_query: str = "",
     selected_case_id: str | None = None,
+    domain: str = "loans",
 ) -> dict[str, Any]:
     """Aggregate read-only dashboard KPIs, charts, checklist, and recent decisions."""
-    resolved = repo.list_resolved_decisions()
-    pending = repo.list_pending_decisions()
+    resolved = repo.list_resolved_decisions(domain=domain)
+    pending = repo.list_pending_decisions(domain=domain)
     all_traces = resolved + pending
-    cases = repo.list_cases()
+    cases = repo.list_cases(domain=domain)
     case_map = {str(c["case_id"]): c for c in cases}
 
+    human_reviews = repo.get_human_reviews()
+    overridden_trace_ids = {
+        str(r["trace_id"])
+        for r in human_reviews
+        if r.get("action") == "overridden" or r.get("status") == "overridden"
+    }
+
     return {
-        "kpis": _build_kpis(all_traces, resolved),
+        "kpis": _build_kpis(
+            all_traces,
+            resolved,
+            domain=domain,
+            overridden_trace_ids=overridden_trace_ids,
+        ),
         "confidence_vs_reality": _build_confidence_vs_reality(resolved, window),
-        "audit_checklist": _build_audit_checklist(repo, case_map, selected_case_id),
-        "error_attribution_donut": _build_error_attribution_donut(resolved),
-        "evidence_sources": _build_evidence_sources(repo),
+        "audit_checklist": _build_audit_checklist(repo, case_map, selected_case_id, domain=domain),
+        "error_attribution_donut": _build_error_attribution_donut(resolved, domain=domain),
+        "evidence_sources": _build_evidence_sources(repo, domain=domain),
         "recent_decisions": _build_recent_decisions(all_traces, case_map, search_query),
     }

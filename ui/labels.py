@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-_ACRONYMS: set[str] = {"ID", "KYC", "DTI", "LLM", "AI", "API", "JSON", "UI", "INR", "CIBIL", "ITR"}
+_ACRONYMS: set[str] = {"ID", "KYC", "DTI", "LLM", "AI", "API", "JSON", "UI", "INR", "CIBIL", "ITR", "PII", "CPP", "SQL", "DA"}
 
 COLUMN_LABELS: dict[str, str] = {
     "evidence_id": "Evidence ID",
@@ -31,6 +31,21 @@ COLUMN_LABELS: dict[str, str] = {
     "avg_confidence": "Avg Predicted Confidence",
     "empirical_accuracy": "Actual Accuracy",
     "calibration_factor": "Calibration Factor",
+    "overall_match": "Overall Match",
+    "job_id": "Job ID",
+    "criterion": "Criterion",
+    "score": "Score",
+    "verified": "Verified?",
+    "scored_by": "Scored By",
+    "flags": "Flags",
+    "candidate": "Candidate",
+    "decision": "Decision",
+    "confidence": "Confidence",
+    "reviewer": "Reviewer",
+    "action": "Action",
+    "reason": "Reason",
+    "timestamp": "Timestamp",
+    "rubric_version": "Rubric Version",
 }
 
 TOOLTIPS: dict[str, str] = {
@@ -100,6 +115,43 @@ VALUE_LABELS: dict[str, str] = {
     "claim": "Claim",
     "policy": "Policy",
     "decision": "Decision",
+    "candidate": "Candidate",
+    "supported_by": "Supported By",
+    # Recruitment decisions, sources, outcomes, error categories & reviews
+    "RECOMMENDED": "Recommended",
+    "NEEDS_REVIEW": "Needs Review",
+    "NOT_RECOMMENDED": "Not Recommended",
+    "resume": "Resume",
+    "portfolio_repos": "Portfolio Repos",
+    "coding_test": "Coding Test",
+    "interview_scorecard": "Interview Scorecard",
+    "employment_verification": "Employment Verification",
+    "education_verification": "Education Verification",
+    "reference_checks": "Reference Checks",
+    "strong": "Strong",
+    "meets": "Meets",
+    "below": "Below",
+    "left_early": "Left Within 6 Months",
+    "rubric_gap": "Rubric Gap",
+    "override_correct": "Override Correct",
+    "override_wrong": "Override Wrong",
+    "pending_recruiter_confirmation": "Pending Recruiter Confirmation",
+    "confirmed": "Confirmed",
+    "overridden": "Overridden",
+    "not_required": "Not Required",
+    "reviewed": "Reviewed",
+    "POL-REC-BLIND": "Blind Screening Check",
+    "POL-REC-UNVERIFIED": "Unverified Evidence Cap",
+    "POL-REC-MUST-HAVE": "Must-Have Requirements Gate",
+    "POL-REC-CONFLICT": "Cross-Source Conflict Check",
+    "experience_mismatch": "Experience Mismatch",
+    "degree_mismatch": "Degree Mismatch",
+    "skill_test_contradiction": "Skill vs Coding Test Contradiction",
+    "SOFT_PENALTY": "Soft Penalty",
+    "PASS": "Passed",
+    "recruitment_screening": "Recruitment Screening",
+    "loans": "Loan Approval",
+    "recruitment": "Recruitment",
 }
 
 
