@@ -136,7 +136,8 @@ def _page_header(title: str, subtitle: str) -> None:
 
 def _navigate_to(page: str) -> None:
     if page in NAV_PAGES:
-        st.session_state["nav_page"] = page
+        st.session_state["pending_nav_page"] = page
+        st.rerun()
 
 
 def _build_confidence_vs_reality_figure(batches: list[dict[str, Any]]) -> go.Figure:
@@ -1326,8 +1327,12 @@ def main() -> None:
         page_title="TrustChain AI — Auditable Underwriting",
         page_icon="🛡️",
         layout="wide",
+        initial_sidebar_state="expanded",
     )
     inject_theme()
+
+    if "pending_nav_page" in st.session_state:
+        st.session_state["nav_page"] = st.session_state.pop("pending_nav_page")
 
     settings = load_settings()
     repo = ensure_seeded_database(settings.db_path)
