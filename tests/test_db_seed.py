@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import jsonschema
+import pytest
 
 from scripts.seed_db import seed_database
 from src.db.repository import NirnayRepository
@@ -111,3 +112,105 @@ def test_create_custom_case_persists_evidence(tmp_path: Path):
     assert saved_evidence[0]["content"]["annual_income"] == 1100000
     assert saved_evidence[1]["evidence_type"] == "credit_score"
     assert saved_evidence[1]["content"]["score"] == 745
+
+
+def test_repository_creates_nested_parent_directories(tmp_path: Path):
+    nested_db = tmp_path / "nested" / "sub" / "nirnay.db"
+    assert not nested_db.parent.exists()
+    seed_database(str(nested_db))
+    assert nested_db.exists()
+    repo = NirnayRepository(str(nested_db))
+    assert repo.get_case("CASE-A") is not None
+
+
+def test_update_source_beta_and_unknown_source_error(tmp_path: Path):
+    db_path = tmp_path / "beta.db"
+    seed_database(str(db_path))
+    repo = NirnayRepository(str(db_path))
+
+    before_history_len = len(repo.get_reliability_history())
+    repo.update_source_beta("application_form", 8.0, 5.0, "Default penalty")
+
+    sources = repo.get_sources()
+    assert sources["application_form"]["alpha"] == 8.0
+    assert sources["application_form"]["beta"] == 5.0
+    assert sources["application_form"]["reliability"] == round(8.0 / 13.0, 6)
+
+    history = repo.get_reliability_history()
+    assert len(history) == before_history_len + 1
+    assert history[-1]["source_name"] == "application_form"
+    assert history[-1]["reason"] == "Default penalty"
+
+    with pytest.raises(KeyError, match="Unknown source"):
+        repo.update_source_beta("nonexistent_source", 1.0, 1.0, "Should fail")
+
+
+def test_decision_trace_lookup_and_outcome_resolution(tmp_path: Path):
+    db_path = tmp_path / "traces.db"
+    seed_database(str(db_path))
+    repo = NirnayRepository(str(db_path))
+
+    # Lookup existing and missing traces
+    trace = repo.get_decision_trace("TRACE-CASE-E-SEED")
+    assert trace is not None
+    assert trace["case_id"] == "CASE-E"
+    assert repo.get_decision_trace("TRACE-DOES-NOT-EXIST") is None
+
+    # Latest trace for case
+    latest = repo.get_latest_trace_for_case("CASE-E")
+    assert latest is not None
+    assert latest["trace_id"] == "TRACE-CASE-E-SEED"
+    assert repo.get_latest_trace_for_case("CASE-DOES-NOT-EXIST") is None
+
+    # Save a newer trace for CASE-E and verify get_latest_trace_for_case returns it
+    newer_trace = dict(trace)
+    newer_trace["trace_id"] = "TRACE-CASE-E-NEW"
+    newer_trace["timestamp"] = "2026-12-08T12:00:00Z"
+    repo.save_decision_trace(newer_trace)
+    assert repo.get_latest_trace_for_case("CASE-E")["trace_id"] == "TRACE-CASE-E-NEW"
+
+    # Resolve outcome
+    attribution = {"blamed_sources": ["application_form"], "reason": "Stated income overstated"}
+    repo.update_decision_outcome("TRACE-CASE-E-SEED", "defaulted", attribution)
+    resolved_trace = repo.get_decision_trace("TRACE-CASE-E-SEED")
+    assert resolved_trace["actual_outcome"] == "defaulted"
+    assert resolved_trace["error_attribution"] == attribution
+
+    pending_ids = {t["trace_id"] for t in repo.list_pending_decisions()}
+    assert "TRACE-CASE-E-SEED" not in pending_ids
+
+    with pytest.raises(KeyError, match="Unknown trace_id"):
+        repo.update_decision_outcome("TRACE-UNKNOWN", "repaid", None)
+
+
+def test_save_calibration_bins_replaces_existing_bins(tmp_path: Path):
+    db_path = tmp_path / "cal.db"
+    seed_database(str(db_path))
+    repo = NirnayRepository(str(db_path))
+
+    new_bins = [
+        {
+            "bin_label": "0.5-1.0",
+            "bin_low": 0.5,
+            "bin_high": 1.0,
+            "sample_count": 10,
+            "avg_confidence": 0.8,
+            "empirical_accuracy": 0.7,
+            "calibration_factor": 0.875,
+        },
+        {
+            "bin_label": "0.0-0.5",
+            "bin_low": 0.0,
+            "bin_high": 0.5,
+            "sample_count": 5,
+            "avg_confidence": 0.3,
+            "empirical_accuracy": 0.4,
+            "calibration_factor": 1.3333,
+        },
+    ]
+    repo.save_calibration_bins(new_bins)
+
+    saved = repo.get_calibration_bins()
+    assert len(saved) == 2
+    assert saved[0]["bin_label"] == "0.0-0.5"
+    assert saved[1]["bin_label"] == "0.5-1.0"

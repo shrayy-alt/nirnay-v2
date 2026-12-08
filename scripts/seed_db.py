@@ -500,9 +500,11 @@ def _compute_calibration_bins(traces: list[dict[str, Any]]) -> list[dict[str, An
 
 def seed_database(db_path: str, reset: bool = True) -> None:
     """Seed the SQLite database deterministically with INR demo and historical data."""
-    path = Path(db_path)
-    if reset and path.exists():
-        path.unlink()
+    if db_path != ":memory:":
+        path = Path(db_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if reset and path.exists():
+            path.unlink()
 
     repo = NirnayRepository(db_path)
     repo.init_schema()
@@ -512,60 +514,30 @@ def seed_database(db_path: str, reset: bool = True) -> None:
 
     rng = random.Random(42)
 
-    # 1. Sources & initial reliability history
+    # 1. Sources, policies, required evidence & reliability history snapshots
     init_ts = _iso(BASE_TIME)
-    with repo._connect() as conn:
-        for source_name, display_name, alpha, beta in SOURCES_SEED:
-            reliability = round(alpha / (alpha + beta), 6)
-            conn.execute(
-                """
-                INSERT INTO sources (source_name, display_name, alpha, beta, reliability, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (source_name, display_name, alpha, beta, reliability, init_ts),
-            )
-            conn.execute(
-                """
-                INSERT INTO reliability_history (
-                    source_name, alpha, beta, reliability, reason, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (source_name, alpha, beta, reliability, "Initial Beta prior", init_ts),
-            )
+    snapshot_sources = [
+        ("application_form", 8.0, 3.0, "Historical audit batch 1", _iso(BASE_TIME + timedelta(days=30))),
+        ("application_form", 8.0, 4.0, "Historical audit batch 2", _iso(BASE_TIME + timedelta(days=60))),
+        ("credit_bureau", 17.0, 2.0, "Historical audit batch 1", _iso(BASE_TIME + timedelta(days=90))),
+        ("credit_bureau", 18.0, 2.0, "Historical audit batch 2", _iso(BASE_TIME + timedelta(days=120))),
+    ]
+    repo.seed_reference_data(
+        sources=SOURCES_SEED,
+        policies=POLICIES_SEED,
+        required_evidence=REQUIRED_EVIDENCE_SEED,
+        init_ts=init_ts,
+        reliability_snapshots=snapshot_sources,
+    )
 
-        # 2. Policies
-        for policy in POLICIES_SEED:
-            conn.execute(
-                """
-                INSERT INTO policies (policy_id, name, rule_type, threshold_json, action, description)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                policy,
-            )
-
-        # 3. Required evidence types
-        for decision_type, evidence_type in REQUIRED_EVIDENCE_SEED:
-            conn.execute(
-                """
-                INSERT INTO required_evidence (decision_type, evidence_type)
-                VALUES (?, ?)
-                """,
-                (decision_type, evidence_type),
-            )
-
-    # 4. Demo Cases A-E
+    # 2. Demo Cases A-E & Case E pending trace
     demo_cases = _build_demo_cases()
-    for applicant, evidence_items in demo_cases:
-        repo.create_custom_case(applicant, evidence_items)
-
-    # Pre-seeded pending APPROVE trace for CASE-E
-    case_e_evidence = repo.get_evidence_for_case("CASE-E")
+    case_e_evidence = next(ev for app, ev in demo_cases if app["case_id"] == "CASE-E")
     case_e_trace = _build_case_e_pending_trace(
         case_e_evidence, _iso(BASE_TIME + timedelta(days=181))
     )
-    repo.save_decision_trace(case_e_trace)
 
-    # 5. 200 Historical resolved decisions in INR (₹1,50,000 - ₹25,00,000)
+    # 3. 200 Historical resolved decisions in INR (₹1,50,000 - ₹25,00,000)
     bin_ranges = [
         (0.08, 0.19),
         (0.22, 0.38),
@@ -573,6 +545,7 @@ def seed_database(db_path: str, reset: bool = True) -> None:
         (0.62, 0.78),
         (0.81, 0.96),
     ]
+    historical_cases: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     historical_traces: list[dict[str, Any]] = []
     for idx in range(1, 201):
         case_id = f"CASE-HIST-{idx:03d}"
@@ -600,33 +573,35 @@ def seed_database(db_path: str, reset: bool = True) -> None:
         matched = rng.random() < hit_prob
         actual = predicted if matched else ("defaulted" if predicted == "repaid" else "repaid")
 
-        repo.create_custom_case(
-            {
-                "case_id": case_id,
-                "applicant_name": name,
-                "requested_amount": amount,
-                "currency": "INR",
-                "purpose": purpose,
-                "seeded_outcome": actual,
-                "is_demo": 0,
-                "created_at": ts,
-            },
-            [
+        historical_cases.append(
+            (
                 {
-                    "evidence_id": f"EV-HIST-{idx:03d}-01",
-                    "source_name": "application_form",
-                    "evidence_type": "stated_income",
-                    "content": {"annual_income": int(amount * 1.4), "currency": "INR"},
-                    "timestamp": ts,
+                    "case_id": case_id,
+                    "applicant_name": name,
+                    "requested_amount": amount,
+                    "currency": "INR",
+                    "purpose": purpose,
+                    "seeded_outcome": actual,
+                    "is_demo": 0,
+                    "created_at": ts,
                 },
-                {
-                    "evidence_id": f"EV-HIST-{idx:03d}-02",
-                    "source_name": "credit_bureau",
-                    "evidence_type": "credit_score",
-                    "content": {"score": rng.randint(600, 820), "bureau": "CIBIL"},
-                    "timestamp": ts,
-                },
-            ],
+                [
+                    {
+                        "evidence_id": f"EV-HIST-{idx:03d}-01",
+                        "source_name": "application_form",
+                        "evidence_type": "stated_income",
+                        "content": {"annual_income": int(amount * 1.4), "currency": "INR"},
+                        "timestamp": ts,
+                    },
+                    {
+                        "evidence_id": f"EV-HIST-{idx:03d}-02",
+                        "source_name": "credit_bureau",
+                        "evidence_type": "credit_score",
+                        "content": {"score": rng.randint(600, 820), "bureau": "CIBIL"},
+                        "timestamp": ts,
+                    },
+                ],
+            )
         )
 
         trace = {
@@ -664,32 +639,16 @@ def seed_database(db_path: str, reset: bool = True) -> None:
                 "reason": "Historical outcome diverged from predicted risk.",
             },
         }
-        repo.save_decision_trace(trace)
         historical_traces.append(trace)
 
-    # 6. Calibration bins from the 200 historical decisions
+    repo.bulk_create_cases_and_traces(
+        cases_with_evidence=[*demo_cases, *historical_cases],
+        traces=[case_e_trace, *historical_traces],
+    )
+
+    # 4. Calibration bins from the 200 historical decisions
     bins = _compute_calibration_bins(historical_traces)
     repo.save_calibration_bins(bins)
-
-    # 7. Additional deterministic reliability history snapshots for Tab 4 trend chart
-    snapshot_sources = [
-        ("application_form", 8.0, 3.0, "Historical audit batch 1"),
-        ("application_form", 8.0, 4.0, "Historical audit batch 2"),
-        ("credit_bureau", 17.0, 2.0, "Historical audit batch 1"),
-        ("credit_bureau", 18.0, 2.0, "Historical audit batch 2"),
-    ]
-    with repo._connect() as conn:
-        for offset, (src, a, b, reason) in enumerate(snapshot_sources, start=1):
-            rel = round(a / (a + b), 6)
-            snap_ts = _iso(BASE_TIME + timedelta(days=offset * 30))
-            conn.execute(
-                """
-                INSERT INTO reliability_history (
-                    source_name, alpha, beta, reliability, reason, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (src, a, b, rel, reason, snap_ts),
-            )
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -23,17 +25,173 @@ class NirnayRepository:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _insert_case_and_evidence(
+        conn: sqlite3.Connection,
+        applicant: dict[str, Any],
+        evidence_items: list[dict[str, Any]],
+    ) -> str:
+        case_id = str(
+            applicant.get("case_id") or f"CASE-CUSTOM-{uuid4().hex[:8].upper()}"
+        )
+        created_at = str(applicant.get("created_at") or _utc_now_iso())
+
+        conn.execute(
+            """
+            INSERT INTO applicants (
+                case_id, applicant_name, requested_amount, currency,
+                purpose, seeded_outcome, is_demo, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                case_id,
+                applicant["applicant_name"],
+                float(applicant["requested_amount"]),
+                str(applicant.get("currency") or "INR"),
+                str(applicant.get("purpose") or "Personal Loan"),
+                applicant.get("seeded_outcome"),
+                int(applicant.get("is_demo", 0)),
+                created_at,
+            ),
+        )
+        for item in evidence_items:
+            evidence_id = str(
+                item.get("evidence_id") or f"EV-{uuid4().hex[:10].upper()}"
+            )
+            content = item["content"]
+            content_json = (
+                content if isinstance(content, str) else json.dumps(content)
+            )
+            conn.execute(
+                """
+                INSERT INTO evidence_records (
+                    evidence_id, case_id, source_name, evidence_type, content, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    evidence_id,
+                    case_id,
+                    item["source_name"],
+                    item["evidence_type"],
+                    content_json,
+                    str(item.get("timestamp") or created_at),
+                ),
+            )
+        return case_id
+
+    @staticmethod
+    def _upsert_trace(conn: sqlite3.Connection, trace: dict[str, Any]) -> None:
+        trace_json = json.dumps(trace)
+        final_conf = float(trace["uncertainty"]["final_confidence"])
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO decisions_history (
+                trace_id, case_id, timestamp, provider_used, decision,
+                final_confidence, predicted_outcome, actual_outcome, trace_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                trace["trace_id"],
+                trace["case_id"],
+                trace["timestamp"],
+                trace["provider_used"],
+                trace["decision"],
+                final_conf,
+                trace.get("predicted_outcome"),
+                trace.get("actual_outcome"),
+                trace_json,
+            ),
+        )
 
     def init_schema(self) -> None:
         """Create database tables if they do not exist."""
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         with self._connect() as conn:
             conn.executescript(schema_sql)
+
+    def seed_reference_data(
+        self,
+        sources: list[tuple[str, str, float, float]],
+        policies: list[tuple[str, str, str, str, str, str]],
+        required_evidence: list[tuple[str, str]],
+        init_ts: str,
+        reliability_snapshots: list[tuple[str, float, float, str, str]] | None = None,
+    ) -> None:
+        """Insert initial sources, policies, required evidence, and reliability history in one transaction."""
+        with self._connect() as conn:
+            for source_name, display_name, alpha, beta in sources:
+                reliability = round(alpha / (alpha + beta), 6) if (alpha + beta) > 0 else 0.5
+                conn.execute(
+                    """
+                    INSERT INTO sources (source_name, display_name, alpha, beta, reliability, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (source_name, display_name, alpha, beta, reliability, init_ts),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO reliability_history (
+                        source_name, alpha, beta, reliability, reason, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (source_name, alpha, beta, reliability, "Initial Beta prior", init_ts),
+                )
+
+            conn.executemany(
+                """
+                INSERT INTO policies (policy_id, name, rule_type, threshold_json, action, description)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                policies,
+            )
+
+            conn.executemany(
+                """
+                INSERT INTO required_evidence (decision_type, evidence_type)
+                VALUES (?, ?)
+                """,
+                required_evidence,
+            )
+
+            if reliability_snapshots:
+                for src, alpha, beta, reason, recorded_at in reliability_snapshots:
+                    rel = round(alpha / (alpha + beta), 6) if (alpha + beta) > 0 else 0.5
+                    conn.execute(
+                        """
+                        INSERT INTO reliability_history (
+                            source_name, alpha, beta, reliability, reason, recorded_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (src, alpha, beta, rel, reason, recorded_at),
+                    )
+
+    def bulk_create_cases_and_traces(
+        self,
+        cases_with_evidence: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+        traces: list[dict[str, Any]],
+    ) -> None:
+        """Persist multiple applicants, evidence records, and decision traces in a single transaction."""
+        with self._connect() as conn:
+            for applicant, evidence_items in cases_with_evidence:
+                self._insert_case_and_evidence(conn, applicant, evidence_items)
+            for trace in traces:
+                self._upsert_trace(conn, trace)
 
     def get_case(self, case_id: str) -> dict[str, Any] | None:
         """Fetch a single applicant case by ID."""
@@ -56,54 +214,8 @@ class NirnayRepository:
         self, applicant: dict[str, Any], evidence_items: list[dict[str, Any]]
     ) -> str:
         """Persist a new custom applicant and associated evidence items."""
-        case_id = str(
-            applicant.get("case_id") or f"CASE-CUSTOM-{uuid4().hex[:8].upper()}"
-        )
-        created_at = str(applicant.get("created_at") or _utc_now_iso())
-
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO applicants (
-                    case_id, applicant_name, requested_amount, currency,
-                    purpose, seeded_outcome, is_demo, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    case_id,
-                    applicant["applicant_name"],
-                    float(applicant["requested_amount"]),
-                    str(applicant.get("currency") or "INR"),
-                    str(applicant.get("purpose") or "Personal Loan"),
-                    applicant.get("seeded_outcome"),
-                    int(applicant.get("is_demo", 0)),
-                    created_at,
-                ),
-            )
-            for item in evidence_items:
-                evidence_id = str(
-                    item.get("evidence_id") or f"EV-{uuid4().hex[:10].upper()}"
-                )
-                content = item["content"]
-                content_json = (
-                    content if isinstance(content, str) else json.dumps(content)
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence_records (
-                        evidence_id, case_id, source_name, evidence_type, content, timestamp
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        evidence_id,
-                        case_id,
-                        item["source_name"],
-                        item["evidence_type"],
-                        content_json,
-                        str(item.get("timestamp") or created_at),
-                    ),
-                )
-        return case_id
+            return self._insert_case_and_evidence(conn, applicant, evidence_items)
 
     def get_evidence_for_case(self, case_id: str) -> list[dict[str, Any]]:
         """Return all evidence records for a case with parsed JSON content."""
@@ -190,28 +302,8 @@ class NirnayRepository:
 
     def save_decision_trace(self, trace: dict[str, Any]) -> None:
         """Persist or replace a decision trace."""
-        trace_json = json.dumps(trace)
-        final_conf = float(trace["uncertainty"]["final_confidence"])
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO decisions_history (
-                    trace_id, case_id, timestamp, provider_used, decision,
-                    final_confidence, predicted_outcome, actual_outcome, trace_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    trace["trace_id"],
-                    trace["case_id"],
-                    trace["timestamp"],
-                    trace["provider_used"],
-                    trace["decision"],
-                    final_conf,
-                    trace.get("predicted_outcome"),
-                    trace.get("actual_outcome"),
-                    trace_json,
-                ),
-            )
+            self._upsert_trace(conn, trace)
 
     def get_decision_trace(self, trace_id: str) -> dict[str, Any] | None:
         """Fetch a single decision trace by trace_id."""
