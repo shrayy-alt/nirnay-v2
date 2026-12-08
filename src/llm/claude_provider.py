@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import anthropic
@@ -47,13 +48,23 @@ class ClaudeProvider(LLMProvider):
             api_key=api_key,
             timeout=self.settings.llm_timeout_seconds,
         )
+        create_kwargs: dict[str, Any] = {
+            "model": self.settings.claude_model,
+            "max_tokens": 1500,
+            "messages": [{"role": "user", "content": prompt}],
+        }
         try:
-            message = client.messages.create(
-                model=self.settings.claude_model,
-                max_tokens=1500,
-                temperature=0,
-                messages=[{"role": "user", "content": prompt}],
-            )
+            sig = inspect.signature(client.messages.create)
+            if "temperature" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            ):
+                create_kwargs["temperature"] = 0
+        except (TypeError, ValueError):
+            pass
+
+        try:
+            message = client.messages.create(**create_kwargs)
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
             raise ProviderAuthError(str(exc)) from exc
         parts: list[str] = []
